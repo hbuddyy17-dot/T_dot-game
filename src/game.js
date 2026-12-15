@@ -271,6 +271,7 @@ function eachSeg(fn) {
   for (const ln of lines) {
     const P = ln.pts;
     for (let i = 0; i < P.length - 1; i++) fn(P[i], P[i + 1], ln);
+    if (ln.pad) fn(ln.pad[0], ln.pad[1], ln);   // 공중에서 떼며 생긴 받침
   }
 }
 // x 위치에서 [y-up, y+down] 범위 안의 설 수 있는 선 높이 (가장 가까운 것)
@@ -288,8 +289,9 @@ function lineSupport(x, y, up, down) {
   return best;
 }
 function dissolve(ln) {
-  for (let i = 0; i < ln.pts.length; i += 3) {
-    const q = ln.pts[i];
+  const Q = ln.pad ? ln.pts.concat(ln.pad) : ln.pts;
+  for (let i = 0; i < Q.length; i += 3) {
+    const q = Q[i];
     parts.push({ x: q.x, y: q.y, vx: (Math.random() - 0.5) * 40, vy: 20 + Math.random() * 40, life: 0.6, max: 0.6, color: COL.blueSoft, size: 3, g: 200 });
   }
 }
@@ -343,6 +345,14 @@ function groundFollow() {
   if (onTile) { p.gType = 'tile'; return; }
   p.onGround = false; p.vy = 0;
 }
+// 점프 꼭대기 근처에서 발보다 살짝 위(14px 이내)에 선이 있으면 그 위로 올려 준다.
+// (공중 발판은 점프 최고 높이에 생기므로, 이게 없으면 떨어진 뒤 다시 못 올라간다)
+const ASSIST = 14;
+function ledgeAssist() {
+  if (p.vy < -150 || p.vy > 260) return;
+  const ls = lineSupport(p.x, p.y, ASSIST, 0);
+  if (ls !== null && ls < p.y - 0.5) { p.y = ls; land('line'); }
+}
 function landLines(prevY) {
   let best = null;
   eachSeg((a, b) => {
@@ -394,6 +404,7 @@ function updatePlayer(dt) {
     p.y += p.vy * dt;
     collideY();
     if (!p.onGround && p.vy >= 0) landLines(prevY);
+    if (!p.onGround) ledgeAssist();
   }
 
   // 찌그러짐/늘어남
@@ -509,12 +520,11 @@ function releaseStroke() {
   if (Math.hypot(p.x - last.x, p.y - last.y) > 0.5) P.push({ x: p.x, y: p.y });
   if (!p.onGround && p.vy > -160) {
     // 공중에서 떼면 펜촉 받침이 생겨 그 자리에 선다
-    const dir = Math.abs(p.vx) > 20 ? Math.sign(p.vx) : p.face;
-    P.push({ x: p.x + dir * 16, y: p.y });
+    var pad = [{ x: p.x - 16, y: p.y }, { x: p.x + 16, y: p.y }];
     p.vx = 0; land('line'); p.sx = 1.25; p.sy = 0.8; SFX.perch();
   } else if (s.len < 10) { stroke = s; cancelStroke(); SFX.fizzle(); return; }
   else SFX.solid();
-  lines.push({ pts: P, life: LINE_LIFE });
+  lines.push({ pts: P, pad, life: LINE_LIFE });
   while (lines.length > MAX_LINES) dissolve(lines.shift());
 }
 
@@ -914,7 +924,9 @@ function drawLines() {
     const a = ln.life < 2 ? (Math.floor(ln.life * 8) % 2 ? 0.35 : 0.9) : 1;
     ctx.globalAlpha = a;
     path(ln.pts, 2, 5); ctx.strokeStyle = 'rgba(27,27,47,0.18)'; ctx.lineWidth = 6; ctx.stroke();
+    if (ln.pad) { path(ln.pad, 2, 5); ctx.stroke(); }
     path(ln.pts, 0, 2.5); ctx.strokeStyle = COL.blue; ctx.lineWidth = 5; ctx.stroke();
+    if (ln.pad) { path(ln.pad, 0, 3); ctx.lineWidth = 7; ctx.stroke(); }
     ctx.globalAlpha = 1;
   }
   for (const lp of loops) {
