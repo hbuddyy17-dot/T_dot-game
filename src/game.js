@@ -1861,8 +1861,13 @@ function openMultiPick() { netLeave(); state = 'multipick'; mode = 'single'; pla
 // 적은 방장 기기가 움직이고, 스테이지와 모드는 방장이 고른다.
 const NET_MAX = 4;   // 한 방 최대 인원 (화면에는 실제로 들어온 사람만 보인다)
 // 초대 링크: 게임 주소 뒤에 #room-코드. 이 링크로 열면 그 방으로 바로 들어간다
-const GAME_URL = 'https://claude.ai/artifact/6TwSAwxbRHb3gyvXveuSLL';
+// 아티팩트 안: claude room (초대받아 로그인한 사람끼리) · 일반 웹(GitHub Pages): 공개 릴레이 + P2P (링크만 있으면 누구나)
+const ART_URL = 'https://claude.ai/artifact/6TwSAwxbRHb3gyvXveuSLL';
+const WEB_URL = 'https://hbuddyy17-dot.github.io/T_dot-game/';
+const IN_ART = !!(window.claude && typeof window.claude.use === 'function');
+const GAME_URL = IN_ART || !/^https?:$/.test(location.protocol) ? (IN_ART ? ART_URL : WEB_URL) : location.origin + location.pathname;
 const inviteUrl = (code) => `${GAME_URL}#room-${code}`;
+function openWeb() { try { window.open(WEB_URL + (inviteCode ? '#room-' + inviteCode : ''), '_blank', 'noopener'); } catch (e) { /* 막히면 주소를 보고 직접 */ } }
 const INVITE_RE = /^#room-([a-z0-9]{4})$/;
 let inviteCode = null;
 function readInvite() { const m = INVITE_RE.exec(location.hash || ''); if (m) inviteCode = m[1]; }
@@ -1878,19 +1883,24 @@ function copyInvite() {
 // 초대 링크로 들어왔으면: 온라인 화면에서 그 방이 보이는 대로 바로 들어간다
 function tryInvite() {
   if (!inviteCode || net || netBusy || !roomApi) return;
-  const rm = openRooms().find((q) => q.code === inviteCode);
+  const rm = openRooms(true).find((q) => q.code === inviteCode);
   if (rm) { const c = inviteCode; inviteCode = null; enterRoom(c, rm.peer); }
 }
-let roomApi = null, roomState = 'wait';   // 'wait' 연결 중 | 'ok' | 'none' 쓸 수 없음
-(async () => {
+let roomApi = null, roomState = 'wait', roomTried = false;   // 'wait' 연결 중 | 'ok' | 'none' 쓸 수 없음
+// 아티팩트 안에서는 바로, 일반 웹에서는 온라인 화면에 처음 들어갈 때(또는 초대 링크로 열었을 때) 연결한다
+async function connectRoom() {
+  if (roomTried) return;
+  roomTried = true;
   try {
-    if (!window.claude || typeof window.claude.use !== 'function') { roomState = 'none'; return; }
-    const r = await window.claude.use('room');
+    let r = null;
+    if (IN_ART) r = await window.claude.use('room');
+    else if (window.TdotWebRoom) r = await window.TdotWebRoom.lobby();
     if (!r) { roomState = 'none'; return; }
     roomApi = r; roomState = 'ok';
     r.onPeers(() => {}, () => { roomState = 'none'; roomApi = null; if (net) netEnd('연결이 끊겼어요'); });
   } catch (e) { roomState = 'none'; }
-})();
+}
+if (IN_ART || inviteCode) connectRoom();
 const CODE_CH = 'abcdefghjkmnpqrstuvwxyz23456789', CODE_RE = /^[a-z0-9]{4}$/, PEER_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const BLANK_KEYS = { left: false, right: false, act: false, down: false }, BLANK_PRESSED = { act: false };
 let net = null, netBusy = false, advKey = '', lineSeq = 0;
@@ -1919,9 +1929,10 @@ const myName = () => save.name || profName(save.last), myCol = () => profCol(sav
 
 function openOnline() {
   netLeave();
+  connectRoom();
   state = 'online'; mode = 'single'; players = []; focusId = 'mk';
 }
-function openRooms() {
+function openRooms(all) {
   if (!roomApi) return [];
   const out = [];
   for (const q of roomApi.peers()) {
@@ -1929,7 +1940,7 @@ function openRooms() {
     if (q.sameTab || q.kind !== 'viewer' || !h || typeof h !== 'object' || !CODE_RE.test(h.c)) continue;
     out.push({ peer: q.peer, code: h.c, name: cleanName(h.n), col: cleanCol(h.col), lk: cleanLook(h.it, h.ey), k: num(h.k, 1, NET_MAX, 1) | 0, play: !!h.p, guest: !!q.guest });
   }
-  return out.slice(0, 5);
+  return all ? out : out.slice(0, 5);
 }
 // 로비에 내 방을 알린다 (방장일 때만)
 function advertise() {
@@ -2216,7 +2227,7 @@ function netTick(dt) {
     const s = q.presence && q.presence.s;
     if (s && typeof s === 'object' && s.ep === net.ep && s !== pl.lastS && pl.p) applyRemote(pl, s);
     if (pl.tgt && pl.p) {   // 받은 위치 쪽으로 부드럽게
-      const age = Math.min(time - pl.tgt.t, 0.12), k = Math.min(1, dt * 18);
+      const age = Math.min(time - pl.tgt.t, 0.3), k = Math.min(1, dt * 18);   // 릴레이로 받을 땐 초당 4번이라 조금 더 앞질러 본다
       pl.p.x += (pl.tgt.x + pl.tgt.vx * age - pl.p.x) * k;
       pl.p.y += (pl.tgt.y + (pl.p.onGround ? 0 : pl.tgt.vy * age) - pl.p.y) * k;
     }
@@ -2286,9 +2297,13 @@ function drawOnline() {
     ctx.fillStyle = COL.ink; ctx.font = `800 21px ${UI}`;
     ctx.fillText(wait ? '온라인에 연결하는 중…' + '.'.repeat(Math.floor(time * 2) % 3) : '지금은 온라인에 연결할 수 없어요', VW / 2, 192);
     ctx.font = `600 15px ${UI}`; ctx.fillStyle = 'rgba(27,27,47,0.8)';
-    const L = wait ? ['잠깐만 기다려 주세요.'] : ['claude.ai에 로그인한 상태로 이 게임을 열어야 해요.', '친구도 이 게임을 공유(초대)받아 로그인해서 열어야 해요.', '공개 링크로만 연 경우에는 연결되지 않아요.', '대신 한 기기에서 같이 할 수 있어요!'];
+    const L = wait ? ['잠깐만 기다려 주세요.'] : IN_ART ? ['이 화면(공개 링크·로그인 안 함)에서는 방을 쓸 수 없어요.', '아래 웹 버전에서는 링크만 있으면 누구나 같이 놀아요:', WEB_URL, '또는 한 기기에서 같이 할 수 있어요!'] : ['인터넷 연결을 확인하고 다시 열어 주세요.', '학교·회사 와이파이가 막고 있으면 휴대폰 데이터로 해 보세요.', '', '대신 한 기기에서 같이 할 수 있어요!'];
     L.forEach((l, i) => ctx.fillText(l, VW / 2, 226 + i * 26));
-    if (!wait) { const on = btn('go-local', VW / 2 - 130, 390, 260, 48, openLobby); uiButton(VW / 2 - 130, 390, 260, 48, '한 기기에서 하기', on, true); }
+    if (!wait) {
+      const lx = IN_ART ? VW / 2 - 272 : VW / 2 - 130;
+      const on = btn('go-local', lx, 390, 260, 48, openLobby); uiButton(lx, 390, 260, 48, '한 기기에서 하기', on, !IN_ART);
+      if (IN_ART) { const won = btn('go-web', VW / 2 + 12, 390, 260, 48, openWeb); uiButton(VW / 2 + 12, 390, 260, 48, '웹 버전 열기 ↗', won, true); }
+    }
     backButton(openMultiPick);
     return;
   }
@@ -2324,8 +2339,9 @@ function drawOnline() {
     ctx.setLineDash([8, 7]); ctx.strokeStyle = 'rgba(27,27,47,0.45)'; ctx.lineWidth = 2.5;
     ctx.beginPath(); ctx.roundRect(lx, 182, lw, 120, 12); ctx.stroke(); ctx.setLineDash([]);
     ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(27,27,47,0.6)'; ctx.font = `700 16px ${UI}`;
-    ctx.fillText('아직 열린 방이 없어요', lx + lw / 2, 232);
-    ctx.font = `600 14px ${UI}`; ctx.fillText('친구가 방을 만들면 여기에 바로 보여요', lx + lw / 2, 260);
+    const linking = roomApi.connected && !roomApi.connected();
+    ctx.fillText(linking ? '서버에 연결하는 중' + '.'.repeat(Math.floor(time * 2) % 4) : '아직 열린 방이 없어요', lx + lw / 2, 232);
+    ctx.font = `600 14px ${UI}`; ctx.fillText(linking ? '몇 초 걸릴 수 있어요' : '친구가 방을 만들면 여기에 바로 보여요', lx + lw / 2, 260);
   }
   rooms.forEach((rm, i) => {
     const y = 182 + i * 62, full = rm.k >= NET_MAX;
@@ -2401,7 +2417,7 @@ function drawRoom() {
   ctx.textAlign = 'center'; ctx.font = `600 13px ${UI}`; ctx.fillStyle = 'rgba(27,27,47,0.6)';
   ctx.fillText(`${net.r.connected() ? '연결됨 ✓' : '다시 연결하는 중…'}   ·   초대 링크: ${inviteUrl(net.code)}`, VW / 2, 510);
   ctx.font = `600 11px ${UI}`;
-  ctx.fillText('친구도 claude.ai에 로그인해야 하고, 이 게임을 공유(초대)받았어야 들어올 수 있어요', VW / 2, 530);
+  ctx.fillText(IN_ART ? `친구도 claude.ai에 로그인해야 들어와요. 로그인 없이 누구나 하려면 웹 버전: ${WEB_URL}` : '링크를 받은 사람은 누구나 바로 들어와요 (가입·설치 없음)', VW / 2, 530);
   if (toast) { ctx.font = `800 18px ${UI}`; ctx.fillStyle = COL.red; ctx.globalAlpha = clamp(toast.t * 3, 0, 1); ctx.fillText(toast.text, VW / 2, 280); ctx.globalAlpha = 1; }
 }
 
