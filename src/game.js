@@ -9,7 +9,6 @@ const UI = '"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-
 const GRAV = 2000, JUMP_V = 650, RUN = 250, ACC_G = 2400, ACC_A = 1900, FRIC = 2800, MAX_FALL = 900;
 const COYOTE = 0.1, JBUF = 0.13, APEX_HANG = 0.55, TAP = 0.12;   // TAP: 이보다 짧게 누르면 '톡'(그냥 점프)
 const PW = 20, PH = 22, PR = 11;            // 플레이어 판정 박스 / 반지름
-const MAX_SLOPE = 2.2;                       // 이보다 가파른 선분 위에는 설 수 없음
 const INK_MAX = 100, PEN_BASE = 10, INK_PER_PX = 0.1, INK_REGEN = 28, CAPTURE_INK = 30;
 const LINE_LIFE = 9, MAX_LINES = 4;
 const LOOP_MIN_AREA = 600;
@@ -57,6 +56,10 @@ addEventListener('keydown', (e) => {
   if (state === 'title') {
     if (e.code === 'ArrowLeft' || e.code === 'KeyA') sel = 'pc';
     if (e.code === 'ArrowRight' || e.code === 'KeyD') sel = 'mobile';
+  }
+  if (state === 'stages') {
+    if (e.code === 'ArrowLeft' || e.code === 'KeyA') stageSel = Math.max(0, stageSel - 1);
+    if (e.code === 'ArrowRight' || e.code === 'KeyD') stageSel = Math.min(LEVELS.length - 1, stageSel + 1);
   }
   if (e.code === 'Escape') realPressed.menu = true;
   if (e.code === 'Enter') realPressed.skip = true;
@@ -110,7 +113,14 @@ touchEl.querySelectorAll('.tb').forEach((b) => {
 });
 cvs.addEventListener('pointerdown', (e) => { audioInit(); tap = toCanvas(e); });
 cvs.addEventListener('pointermove', (e) => {
-  if (state !== 'title' || e.pointerType !== 'mouse') return;
+  if (e.pointerType !== 'mouse') return;
+  if (state === 'stages') {
+    const c = stageCardAt(toCanvas(e));
+    if (c) stageSel = c.i;
+    cvs.style.cursor = c && unlocked(c.i) ? 'pointer' : '';
+    return;
+  }
+  if (state !== 'title') return;
   const c = cardAt(toCanvas(e));
   if (c) sel = c.id;
   cvs.style.cursor = c ? 'pointer' : '';
@@ -201,7 +211,8 @@ let grid, LW, LH;
 function isSolid(tx, ty) {
   if (tx < 0 || tx >= LW) return true;
   if (ty < 0 || ty >= LH) return false;
-  return grid[ty][tx] === 1;
+  const v = grid[ty][tx];
+  return v === 1 || v === 4;
 }
 function tileAt(tx, ty) {
   if (tx < 0 || tx >= LW || ty < 0 || ty >= LH) return 0;
@@ -209,11 +220,25 @@ function tileAt(tx, ty) {
 }
 
 let state = 'title', stateT = 0, time = 0, shake = 0, deadMsg = '';
-let p, lines, stroke, loops, enemies, dots, parts, checkpoints, goal, signs, cam, stats, respawn, ink, hp, toast;
+let p, lines, stroke, loops, enemies, dots, parts, checkpoints, goal, signs, cam, stats, respawn, ink, hp, toast, gates;
+let curStage = 0;
 
-function newGame() {
-  const L = buildLevel();
+// ---------- 진행 상황 (튜토리얼 → 스테이지 해금) ----------
+// cleared: 깬 스테이지 중 가장 높은 번호(-1 = 아직 튜토리얼도 안 깸), best: 스테이지별 최고 기록(초)
+let progress = { cleared: -1, best: {} };
+try {
+  const v = JSON.parse(localStorage.getItem('tdot.progress') || 'null');
+  if (v && typeof v.cleared === 'number') progress = { cleared: v.cleared, best: v.best || {} };
+} catch (e) { /* 저장소 없음 */ }
+function saveProgress() { try { localStorage.setItem('tdot.progress', JSON.stringify(progress)); } catch (e) { /* 저장 못 해도 진행 */ } }
+const unlocked = (i) => i === 0 || progress.cleared >= i - 1;
+let stageSel = 1, firstClear = false;
+
+function newGame(i = curStage) {
+  curStage = i;
+  const L = buildLevel(i);
   grid = L.grid; LW = L.W; LH = L.H;
+  gates = L.gates.map((g) => ({ ...g }));
   enemies = L.enemies.map((e) => ({ ...e, alive: true, t: Math.random() * 6, vy: 0, flipCD: 0, onGround: false }));
   dots = L.dots.map((d) => ({ ...d, taken: false, t: Math.random() * 6 }));
   checkpoints = L.checkpoints.map((c) => ({ ...c, on: false }));
@@ -275,16 +300,38 @@ function eachSeg(fn) {
   }
 }
 // x 위치에서 [y-up, y+down] 범위 안의 설 수 있는 선 높이 (가장 가까운 것)
+// 모든 잉크는 밟을 수 있다: 발 폭(x±FOOT) 안에 들어온 선분의 가장 높은 점이 디딤 높이.
+// 그래서 세로선이면 그 꼭대기에, 가파른 선이면 비탈을 따라 설 수 있다.
+const FOOT = 10;   // 몸 폭(PW/2)과 같다
+function segTop(a, b, x) {
+  const x0 = x - FOOT, x1 = x + FOOT;
+  const mn = Math.min(a.x, b.x), mx = Math.max(a.x, b.x);
+  if (mx < x0 || mn > x1) return null;
+  if (mx - mn < 0.001) return Math.min(a.y, b.y);
+  const yAt = (q) => a.y + ((q - a.x) / (b.x - a.x)) * (b.y - a.y);
+  return Math.min(yAt(Math.max(x0, mn)), yAt(Math.min(x1, mx)));
+}
+// 발 폭 안에 이어져 들어온 선 조각(run)마다 가장 높은 점 하나만 디딤 후보가 된다.
+// (세로선을 이루는 짧은 선분들을 하나씩 밟고 '엘리베이터'처럼 올라가지 않게)
+function eachTop(x, fn) {
+  for (const ln of lines) {
+    const P = ln.pts;
+    let run = null;
+    for (let i = 0; i < P.length - 1; i++) {
+      const sy = segTop(P[i], P[i + 1], x);
+      if (sy === null) { if (run !== null) fn(run); run = null; continue; }
+      run = run === null ? sy : Math.min(run, sy);
+    }
+    if (run !== null) fn(run);
+    if (ln.pad) { const sy = segTop(ln.pad[0], ln.pad[1], x); if (sy !== null) fn(sy); }
+  }
+}
+// x 위치에서 [y-up, y+down] 범위 안의 디딤 높이 중 가장 높은 것
 function lineSupport(x, y, up, down) {
-  let best = null, bd = 1e9;
-  eachSeg((a, b) => {
-    const dx = b.x - a.x;
-    if (Math.abs(dx) < 0.5 || Math.abs((b.y - a.y) / dx) > MAX_SLOPE) return;
-    if (x < Math.min(a.x, b.x) - 0.5 || x > Math.max(a.x, b.x) + 0.5) return;
-    const sy = a.y + clamp((x - a.x) / dx, 0, 1) * (b.y - a.y);
+  let best = null;
+  eachTop(x, (sy) => {
     if (sy < y - up || sy > y + down) return;
-    const d = Math.abs(sy - y);
-    if (d < bd) { bd = d; best = sy; }
+    if (best === null || sy < best) best = sy;
   });
   return best;
 }
@@ -355,11 +402,7 @@ function ledgeAssist() {
 }
 function landLines(prevY) {
   let best = null;
-  eachSeg((a, b) => {
-    const dx = b.x - a.x;
-    if (Math.abs(dx) < 0.5 || Math.abs((b.y - a.y) / dx) > MAX_SLOPE) return;
-    if (p.x < Math.min(a.x, b.x) - 0.5 || p.x > Math.max(a.x, b.x) + 0.5) return;
-    const sy = a.y + clamp((p.x - a.x) / dx, 0, 1) * (b.y - a.y);
+  eachTop(p.x, (sy) => {
     if (prevY <= sy + 0.5 && p.y >= sy && (best === null || sy < best)) best = sy;
   });
   if (best !== null) { p.y = best; land('line'); }
@@ -419,9 +462,9 @@ function updatePlayer(dt) {
   const tx0 = Math.floor((p.x - PW / 2) / T), tx1 = Math.floor((p.x + PW / 2) / T);
   const ty0 = Math.floor((p.y - PH) / T), ty1 = Math.floor((p.y - 0.5) / T);
   for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
-    if (tileAt(tx, ty) === 2 && p.y > ty * T + T - 14 && p.x + PW / 2 > tx * T + 3 && p.x - PW / 2 < tx * T + T - 3) {
-      hurt(tx * T + T / 2, true);
-    }
+    const v = tileAt(tx, ty), inX = p.x + PW / 2 > tx * T + 3 && p.x - PW / 2 < tx * T + T - 3;
+    if (v === 2 && inX && p.y > ty * T + T - 14) hurt(tx * T + T / 2, true);
+    if (v === 3 && inX && p.y - PH < ty * T + 14) { hurt(tx * T + T / 2); if (p.vy < 0) p.vy = 200; }
   }
 }
 
@@ -509,6 +552,14 @@ function updatePen() {
   const cand = candidatePoly();
   stroke.gold = cand ? enemiesIn(cand).length : 0;
 }
+// 뾰족하게 솟은 선(제자리 점프로 그린 세로선 등)의 꼭대기에는 작은 받침을 달아 준다.
+// 그래야 바늘 끝 같은 꼭대기에도 올라가 설 수 있다.
+function peakCap(P) {
+  let t = P[0];
+  for (const q of P) if (q.y < t.y) t = q;
+  for (const q of P) if (q.y < t.y + 24 && Math.abs(q.x - t.x) > 10) return undefined;
+  return [{ x: t.x - 16, y: t.y }, { x: t.x + 16, y: t.y }];
+}
 function releaseStroke() {
   const s = stroke; stroke = null;
   const P = s.pts, last = P[P.length - 1];
@@ -523,7 +574,7 @@ function releaseStroke() {
     var pad = [{ x: p.x - 16, y: p.y }, { x: p.x + 16, y: p.y }];
     p.vx = 0; land('line'); p.sx = 1.25; p.sy = 0.8; SFX.perch();
   } else if (s.len < 10) { stroke = s; cancelStroke(); SFX.fizzle(); return; }
-  else SFX.solid();
+  else { SFX.solid(); pad = peakCap(P); }
   lines.push({ pts: P, pad, life: LINE_LIFE });
   while (lines.length > MAX_LINES) dissolve(lines.shift());
 }
@@ -576,7 +627,7 @@ function updateWorld(dt) {
     if (!d.taken && Math.hypot(p.x - d.x, p.y - PR - d.y) < 20) takeDot(d);
   }
   for (const c of checkpoints) {
-    if (!c.on && Math.abs(p.x - c.x) < 24 && Math.abs(p.y - c.y) < 48) {
+    if (!c.on && Math.abs(p.x - c.x) < 40 && Math.abs(p.y - c.y) < 64) {
       for (const o of checkpoints) if (o.x < c.x) o.on = true;
       c.on = true; respawn = { x: c.x, y: c.y }; ink = INK_MAX; SFX.check(); say('체크포인트!', 1);
     }
@@ -586,8 +637,19 @@ function updateWorld(dt) {
   lines = lines.filter((ln) => ln.life > 0);
   for (const lp of loops) lp.t += dt;
   loops = loops.filter((lp) => lp.t < 0.7);
+  for (const gt of gates) {
+    if (gt.open || stats.caps < gt.need) continue;
+    gt.open = true;
+    for (let y = gt.y0; y <= gt.y1; y++) { grid[y][gt.x] = 0; if (y % 2 === 0) burst(gt.x * T + T / 2, y * T + T / 2, COL.ink, 3, 160); }
+    SFX.check(); shake = 0.2; say('잉크 자물쇠가 풀렸어요!', 1.6);
+  }
   if (!demoMode && Math.hypot(p.x - goal.x, p.y - PR - (goal.y - 40)) < 40) {
     state = 'clear'; stateT = 0; SFX.win(); burst(goal.x, goal.y - 40, COL.gold, 40, 360);
+    firstClear = progress.cleared < curStage;
+    if (firstClear) progress.cleared = curStage;
+    const b = progress.best[curStage];
+    if (!b || stats.time < b) progress.best[curStage] = Math.round(stats.time * 10) / 10;
+    saveProgress();
   }
   if (toast) { toast.t -= dt; if (toast.t <= 0) toast = null; }
 }
@@ -763,6 +825,42 @@ function simulate(dt) {
   updateCamera(dt);
 }
 
+// ---------- 스테이지 선택 ----------
+function startStage(i) {
+  newGame(i); state = 'play'; stateT = 0;
+  if (i > 0) say(`${LEVELS[i].name} · ${LEVELS[i].sub}`, 1.8);
+}
+function openStages(selI) {
+  state = 'stages'; stroke = null; toast = null;
+  if (selI === undefined) { selI = 0; for (let i = 0; i < LEVELS.length; i++) if (unlocked(i)) selI = i; }
+  stageSel = selI;
+}
+const SCARD_W = 166, SCARD_H = 238, SCARD_GAP = 16;
+function stageCards() {
+  const n = LEVELS.length, total = n * SCARD_W + (n - 1) * SCARD_GAP, x0 = (VW - total) / 2;
+  return LEVELS.map((L, i) => ({ i, x: x0 + i * (SCARD_W + SCARD_GAP), y: 170, w: SCARD_W, h: SCARD_H }));
+}
+const BACK_BTN = { x: 20, y: 20, w: 120, h: 40 };
+const inBox = (q, b) => q.x >= b.x && q.x <= b.x + b.w && q.y >= b.y && q.y <= b.y + b.h;
+const stageCardAt = (q) => stageCards().find((c) => q.x >= c.x && q.x <= c.x + c.w && q.y >= c.y && q.y <= c.y + c.h);
+// 스테이지 카드에 들어갈 미니 지도 (처음 한 번만 그려 둔다)
+const thumbs = [];
+function stageThumb(i) {
+  if (thumbs[i]) return thumbs[i];
+  const L = buildLevel(i), s = 2, c = document.createElement('canvas');
+  c.width = L.W * s; c.height = L.H * s;
+  const g = c.getContext('2d');
+  for (let y = 0; y < L.H; y++) for (let x = 0; x < L.W; x++) {
+    const v = L.grid[y][x];
+    if (!v) continue;
+    g.fillStyle = v === 1 ? COL.ink : v === 4 ? COL.blue : COL.red;
+    g.fillRect(x * s, y * s, s, s);
+  }
+  g.fillStyle = COL.gold; g.fillRect(L.goal.x / T * s - 3, L.goal.y / T * s - 8, 6, 8);
+  g.fillStyle = COL.blue; g.beginPath(); g.arc(L.start.x / T * s, L.start.y / T * s - 3, 3, 0, TAU); g.fill();
+  return (thumbs[i] = c);
+}
+
 // ---------- 메인 업데이트 ----------
 function update(dt) {
   time += dt;
@@ -771,10 +869,25 @@ function update(dt) {
     let pick = null;
     if (tap) { const c = cardAt(tap); if (c) pick = c.id; }
     else if (pressed.start) pick = sel;
-    if (pick) { setDevice(pick); newGame(); state = 'play'; cvs.style.cursor = ''; }
+    if (pick) {
+      setDevice(pick); cvs.style.cursor = '';
+      if (progress.cleared < 0) startStage(0); else openStages();
+    }
+  } else if (state === 'stages') {
+    let pick = null;
+    if (tap && inBox(tap, BACK_BTN)) pressed.menu = true;
+    else if (tap) { const c = stageCardAt(tap); if (c) { stageSel = c.i; pick = c.i; } }
+    else if (pressed.start) pick = stageSel;
+    if (pressed.menu) { state = 'title'; sel = device; }
+    else if (pick !== null) {
+      if (unlocked(pick)) { startStage(pick); cvs.style.cursor = ''; }
+      else { say('앞 스테이지를 먼저 깨야 열려요', 1.4); SFX.hurt(); }
+    }
+    if (toast) { toast.t -= dt; if (toast.t <= 0) toast = null; }
   } else if (pressed.menu) {
     if (demo) endDemo();
-    state = 'title'; stroke = null; sel = device;
+    stroke = null;
+    if (progress.cleared >= 0) openStages(); else { state = 'title'; sel = device; }
   } else if (state === 'intro') {
     tut.t += dt;
     if (tut.t > INTRO_TIME || realPressed.skip || tap) startDemo(tut.cur);
@@ -793,7 +906,7 @@ function update(dt) {
     if (pressed.restart) { spawnPlayer(); say('다시!', 0.8); }
     simulate(dt);
     if (p.y > LH * T + 80 && state === 'play') { hp--; die('떨어졌다!'); }
-    if (state === 'play') checkTutorials();
+    if (state === 'play' && curStage === 0) checkTutorials();
   } else if (state === 'dead') {
     stateT += dt;
     updateParts(dt);
@@ -805,7 +918,10 @@ function update(dt) {
   } else if (state === 'clear') {
     stateT += dt;
     updateParts(dt);
-    if (stateT > 1 && (pressed.start || tap)) { newGame(); state = 'play'; }
+    if (stateT > 1 && (pressed.start || tap)) {
+      if (curStage === 0 || curStage + 1 >= LEVELS.length) openStages(curStage === 0 ? 1 : curStage);
+      else startStage(curStage + 1);
+    }
   }
   for (const k in pressed) pressed[k] = false;
   tap = null;
@@ -869,7 +985,38 @@ function drawTiles(cx, cy) {
       ctx.moveTo(bx, by); ctx.lineTo(bx + 4.6, by - 16 - hash(x, i) * 4); ctx.lineTo(bx + 9.3, by); ctx.closePath();
     }
   }
+  // 천장 가시 (아래를 향한다)
+  for (let y = ty0; y <= ty1; y++) for (let x = tx0; x <= tx1; x++) {
+    if (grid[y][x] !== 3) continue;
+    const by = y * T;
+    for (let i = 0; i < 3; i++) {
+      const bx = x * T + 2 + i * 9.3;
+      ctx.moveTo(bx, by); ctx.lineTo(bx + 4.6, by + 16 + hash(x, i + 5) * 4); ctx.lineTo(bx + 9.3, by); ctx.closePath();
+    }
+  }
   ctx.fill(); ctx.stroke();
+
+  // 잉크 자물쇠 문: 적을 N마리 잡으면 열린다
+  for (const gt of gates) {
+    if (gt.open) continue;
+    const x = gt.x * T, y0 = gt.y0 * T, h = (gt.y1 - gt.y0 + 1) * T;
+    if (x + T < cx - 4 || x > cx + VW + 4) continue;
+    ctx.fillStyle = '#2b3570'; ctx.fillRect(x + 3, y0, T - 6, h);
+    ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 2; ctx.beginPath();
+    for (let k = y0 + 8; k < y0 + h; k += 16) { ctx.moveTo(x + 5, k); ctx.lineTo(x + T - 5, k + 8); }
+    ctx.stroke();
+    ctx.strokeStyle = COL.ink; ctx.lineWidth = 3; ctx.strokeRect(x + 3, y0, T - 6, h);
+    const left = Math.max(0, gt.need - stats.caps);
+    const ly = clamp(p.y - 40, y0 + 30, y0 + h - 30), lx = x + T / 2;
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = COL.ink; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(lx, ly - 14, 9, Math.PI, 0); ctx.stroke();
+    ctx.beginPath(); ctx.roundRect(lx - 15, ly - 14, 30, 26, 5); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = COL.ink; ctx.font = `800 15px ${UI}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(String(left), lx, ly);
+    ctx.font = `700 12px ${UI}`; ctx.fillStyle = '#fff';
+    ctx.fillText('잡기', lx, ly + 26);
+    ctx.textBaseline = 'alphabetic';
+  }
 }
 function drawSign(s) {
   ctx.font = `600 15px ${UI}`;
@@ -1036,6 +1183,14 @@ function drawHUD() {
   ctx.fillStyle = COL.ink; ctx.font = `600 13px ${UI}`;
   ctx.fillText(`● ${stats.dots}/${stats.total}   포획 ${stats.caps}/${stats.enemies}`, 140, 58);
   ctx.textAlign = 'right'; ctx.fillText(fmtTime(stats.time), 374, 58);
+  {
+    const L = LEVELS[curStage], t = `${L.name} · ${L.sub}`;
+    ctx.font = `700 13px ${UI}`; ctx.textAlign = 'left';
+    const w = ctx.measureText(t).width + 20;
+    ctx.fillStyle = 'rgba(244,239,228,0.9)'; ctx.strokeStyle = COL.ink; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.roundRect(14, 78, w, 24, 12); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = COL.ink; ctx.fillText(t, 24, 90);
+  }
   if (!isTouch) {
     ctx.textAlign = 'right'; ctx.font = `600 13px ${UI}`; ctx.fillStyle = 'rgba(27,27,47,0.65)';
     ctx.fillText('←→ 이동 · Space 톡 = 점프, 꾹 = 선 긋기 · R 다시 · Esc 메뉴', VW - 16, 26);
@@ -1122,6 +1277,59 @@ function drawTitle() {
     ctx.fillText(detected === 'mobile' ? '원하는 카드를 눌러 시작' : '←→로 고르고 Enter  ·  카드를 클릭해도 시작돼요', VW / 2, 496);
   }
 }
+function drawStages() {
+  drawGrid(time * 20, 0);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = COL.ink;
+  ctx.font = `800 44px ${UI}`; ctx.fillText('스테이지 선택', VW / 2, 92);
+  ctx.font = `600 17px ${UI}`; ctx.fillStyle = 'rgba(27,27,47,0.75)';
+  ctx.fillText('스테이지마다 지형이 달라요. 하나를 깨면 다음 스테이지가 열려요.', VW / 2, 128);
+  for (const c of stageCards()) {
+    const L = LEVELS[c.i], on = stageSel === c.i, open = unlocked(c.i), done = progress.cleared >= c.i;
+    const lift = on ? -6 : 0, cx = c.x + c.w / 2;
+    ctx.save(); ctx.translate(0, lift);
+    ctx.fillStyle = 'rgba(27,27,47,0.15)'; ctx.beginPath(); ctx.roundRect(c.x + 5, c.y + 7 - lift, c.w, c.h, 14); ctx.fill();
+    ctx.fillStyle = !open ? '#e7e1d3' : on ? '#e3ebfc' : '#fffdf7';
+    ctx.strokeStyle = on ? COL.blue : COL.ink; ctx.lineWidth = on ? 4 : 2.5;
+    ctx.beginPath(); ctx.roundRect(c.x, c.y, c.w, c.h, 14); ctx.fill(); ctx.stroke();
+    // 미니 지도
+    const th = stageThumb(c.i), bw = c.w - 24, bh = 110, bx = c.x + 12, by = c.y + 14;
+    ctx.fillStyle = '#fff'; ctx.fillRect(bx, by, bw, bh);
+    const sc = Math.min(bw / th.width, bh / th.height), tw = th.width * sc, thh = th.height * sc;
+    ctx.globalAlpha = open ? 1 : 0.25;
+    ctx.drawImage(th, bx + (bw - tw) / 2, by + (bh - thh) / 2, tw, thh);
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = COL.ink; ctx.lineWidth = 1.5; ctx.strokeRect(bx, by, bw, bh);
+    if (!open) {
+      ctx.fillStyle = COL.ink; ctx.strokeStyle = COL.ink; ctx.lineWidth = 3.5;
+      ctx.beginPath(); ctx.arc(cx, by + bh / 2 - 8, 11, Math.PI, 0); ctx.stroke();
+      ctx.beginPath(); ctx.roundRect(cx - 17, by + bh / 2 - 8, 34, 28, 5); ctx.fill();
+    }
+    ctx.textAlign = 'center'; ctx.fillStyle = open ? COL.ink : 'rgba(27,27,47,0.45)';
+    ctx.font = `800 21px ${UI}`; ctx.fillText(L.name, cx, c.y + 158);
+    ctx.font = `600 15px ${UI}`; ctx.fillText(L.sub, cx, c.y + 182);
+    ctx.font = `700 13px ${UI}`;
+    if (done) {
+      ctx.fillStyle = COL.blue;
+      const b = progress.best[c.i];
+      ctx.fillText(b ? `클리어 · 최고 ${fmtTime(b)}` : '클리어', cx, c.y + 214);
+    } else if (open) {
+      ctx.fillStyle = COL.red; ctx.fillText(c.i === 0 ? '여기서 시작!' : '새로 열림!', cx, c.y + 214);
+    } else {
+      ctx.fillStyle = 'rgba(27,27,47,0.45)'; ctx.fillText(c.i === 1 ? '튜토리얼을 깨면 열려요' : '잠김', cx, c.y + 214);
+    }
+    ctx.restore();
+  }
+  ctx.textAlign = 'center'; ctx.font = `700 17px ${UI}`; ctx.fillStyle = COL.ink;
+  ctx.fillStyle = '#fff'; ctx.strokeStyle = COL.ink; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.roundRect(BACK_BTN.x, BACK_BTN.y, BACK_BTN.w, BACK_BTN.h, 10); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = COL.ink; ctx.font = `700 15px ${UI}`; ctx.fillText('← 처음 화면', BACK_BTN.x + BACK_BTN.w / 2, BACK_BTN.y + 26);
+  ctx.font = `700 17px ${UI}`;
+  ctx.fillText(isTouch ? '카드를 눌러 시작' : '←→로 고르고 Enter  ·  카드를 클릭해도 돼요  ·  Esc 처음 화면', VW / 2, 470);
+  if (toast) {
+    ctx.font = `800 22px ${UI}`; ctx.fillStyle = COL.red; ctx.globalAlpha = clamp(toast.t * 3, 0, 1);
+    ctx.fillText(toast.text, VW / 2, 438); ctx.globalAlpha = 1;
+  }
+}
 function drawInputs(y) {
   const items = isTouch
     ? [['left', '◀', 52], ['right', '▶', 52], ['act', '▲', 64]]
@@ -1199,6 +1407,7 @@ function render() {
   ctx.setTransform(RS, 0, 0, RS, 0, 0);
   ctx.fillStyle = COL.paper; ctx.fillRect(0, 0, VW, VH);
   if (state === 'title') { drawTitle(); return; }
+  if (state === 'stages') { drawStages(); return; }
   const sh = shake > 0 ? 6 * shake : 0;
   const cx = Math.round(cam.x + (Math.random() - 0.5) * sh), cy = Math.round(cam.y + (Math.random() - 0.5) * sh);
   drawGrid(cx, cy);
@@ -1222,12 +1431,17 @@ function render() {
     ctx.font = `800 34px ${UI}`; ctx.textAlign = 'center'; ctx.fillStyle = COL.paper; ctx.fillText(deadMsg, VW / 2, VH / 2);
   }
   if (state === 'clear') {
-    drawPanel('스테이지 클리어!', [
-      `시간  ${fmtTime(stats.time)}`,
-      `점  ${stats.dots} / ${stats.total}`,
-      `포획  ${stats.caps} / ${stats.enemies}`,
+    const tutDone = curStage === 0, last = curStage + 1 >= LEVELS.length;
+    const rows = [
+      `시간  ${fmtTime(stats.time)}${progress.best[curStage] === Math.round(stats.time * 10) / 10 ? '  (최고 기록!)' : ''}`,
+      `점  ${stats.dots} / ${stats.total}    포획  ${stats.caps} / ${stats.enemies}`,
       `넘어짐  ${stats.deaths}회`,
-    ], stateT > 1 ? (isTouch ? '화면을 눌러 다시 하기' : 'Enter로 다시 하기') : '');
+    ];
+    if (tutDone && firstClear) rows.push('이제 본격적인 스테이지가 열렸어요!');
+    if (last && !tutDone) rows.push('모든 스테이지를 깼어요! 대단해요');
+    const next = tutDone || last ? '스테이지 목록으로' : '다음 스테이지';
+    drawPanel(tutDone ? '튜토리얼 완료!' : `${LEVELS[curStage].name} 클리어!`, rows,
+      stateT > 1 ? (isTouch ? `화면을 눌러 ${next}` : `Enter ${next}  ·  Esc 목록`) : '');
   }
 }
 
@@ -1243,7 +1457,8 @@ function frame(now) {
 requestAnimationFrame(frame);
 
 // 디버그/테스트용 훅
-window.TDOT = { get state() { return state; }, get p() { return p; }, get ink() { return ink; }, get lines() { return lines; }, get stats() { return stats; }, get hp() { return hp; }, get enemies() { return enemies; }, get stroke() { return stroke; }, get device() { return device; }, get sel() { return sel; },
+window.TDOT = { get state() { return state; }, get p() { return p; }, get ink() { return ink; }, set ink(v) { ink = v; }, get lines() { return lines; }, get stats() { return stats; }, get hp() { return hp; }, get enemies() { return enemies; }, get stroke() { return stroke; }, get device() { return device; }, get sel() { return sel; },
   keys: realKeys, pressed: realPressed, set manual(v) { manual = v; }, set tutorials(v) { tutorialsOn = v; },
-  get tut() { return tut; }, zones: ZONES, get demoCaption() { return demo ? demoCaption() : null; }, step(n = 1) { for (let i = 0; i < n; i++) update(DT); render(); }, cand: () => candidatePoly() };
+  get tut() { return tut; }, get stage() { return curStage; }, get gates() { return gates; }, get progress() { return progress; }, get stageSel() { return stageSel; },
+  startStage(i) { startStage(i); }, openStages(i) { openStages(i); }, levels: LEVELS, zones: ZONES, get demoCaption() { return demo ? demoCaption() : null; }, step(n = 1) { for (let i = 0; i < n; i++) update(DT); render(); }, cand: () => candidatePoly() };
 })();
