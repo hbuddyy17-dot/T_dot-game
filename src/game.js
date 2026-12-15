@@ -1355,7 +1355,11 @@ function openPause() {
 
 // ---------- 혼자 하기: 누구로 할까요? ----------
 let profFor = 'single';   // 'single' | 'online'
-function openProfiles(forWhat = 'single') { state = 'profiles'; profFor = forWhat; mode = 'single'; players = []; focusId = 'prof-' + save.last; }
+// 혼자 하기는 내 캐릭터 하나만, 온라인은 고르기 없이 바로 내 방으로 (튜토리얼은 고르기)
+function openProfiles(forWhat = 'single') {
+  state = 'profiles'; profFor = forWhat; mode = 'single'; players = []; focusId = 'prof-me';
+  if (forWhat === 'online') pickProfile(save.last);
+}
 function pickProfile(id) {
   save.last = id; storeLocal();
   mode = 'single'; players = [makePlayer(0, 'all', id)];
@@ -1364,13 +1368,13 @@ function pickProfile(id) {
     if (rec(id).cleared < 0) {   // 튜토리얼은 고르기: 하거나 건너뛰거나
       openDialog({
         title: '튜토리얼을 할까요?', body: ['아직 튜토리얼을 안 했어요.', '먼저 해 봐도 되고, 건너뛰고 바로 친구랑 놀아도 돼요.'],
-        buttons: [{ label: '건너뛰고 같이 하기', fn: () => { closeDialog(); openOnline(); } },
+        buttons: [{ label: '건너뛰고 같이 하기', fn: () => { closeDialog(); openOnline(true); } },
                   { label: '튜토리얼 하기', fn: () => { closeDialog(); profFor = 'single'; players = [Object.assign(makePlayer(0, 'all', id), { name: myName() })]; startStage(0); } }],
         cancel: closeDialog,
       });
       return;
     }
-    openOnline();
+    openOnline(true);
     return;
   }
   players[0].name = myName();
@@ -1754,7 +1758,7 @@ function updateLobby() {
       if (sl.pressed.act && seats.length < maxSeats()) {
         const want = seats.length === 0 ? save.last : PROFILES[0].id;
         const used = new Set(seats.map((q) => q.prof));
-        seats.push({ slot: id, prof: used.has(want) ? freeProf(want, 1, null) : want, ready: false });
+        seats.push({ slot: id, prof: used.has(want) ? freeProf(want, 1, null) : want, ready: false, t: time });
         SFX.check();
       }
       continue;
@@ -1869,8 +1873,9 @@ const GAME_URL = IN_ART || !/^https?:$/.test(location.protocol) ? (IN_ART ? ART_
 const inviteUrl = (code) => `${GAME_URL}#room-${code}`;
 function openWeb() { try { window.open(WEB_URL + (inviteCode ? '#room-' + inviteCode : ''), '_blank', 'noopener'); } catch (e) { /* 막히면 주소를 보고 직접 */ } }
 const INVITE_RE = /^#room-([a-z0-9]{4})$/;
+let net = null, netBusy = false, advKey = '', lineSeq = 0;
 let inviteCode = null;
-function readInvite() { const m = INVITE_RE.exec(location.hash || ''); if (m) inviteCode = m[1]; }
+function readInvite() { const m = INVITE_RE.exec(location.hash || ''); if (m && !(net && net.code === m[1])) inviteCode = m[1]; }   // 내 방 주소는 초대가 아님
 readInvite();
 addEventListener('hashchange', () => { readInvite(); if (inviteCode && state === 'title') say('초대받은 방이 있어요!', 1.6); });
 function setHash(h) { try { if (h) { if (location.hash !== '#' + h) location.hash = h; } else if (location.hash) history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* 주소를 못 바꿔도 괜찮다 */ } }
@@ -1903,7 +1908,6 @@ async function connectRoom() {
 if (IN_ART || inviteCode) connectRoom();
 const CODE_CH = 'abcdefghjkmnpqrstuvwxyz23456789', CODE_RE = /^[a-z0-9]{4}$/, PEER_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const BLANK_KEYS = { left: false, right: false, act: false, down: false }, BLANK_PRESSED = { act: false };
-let net = null, netBusy = false, advKey = '', lineSeq = 0;
 const BAD_CH = new RegExp('[' + [[0, 31], [127, 159], [173, 173], [8203, 8207], [8232, 8238], [8288, 8303], [65279, 65279]].map(([a, b]) => String.fromCharCode(a) + '-' + String.fromCharCode(b)).join('') + ']', 'g');
 const cleanName = (v) => (typeof v === 'string' ? v.replace(BAD_CH, '').slice(0, 12) || '친구' : '친구');
 const cleanCol = (v) => (typeof v === 'string' && HEX_RE.test(v) ? inkSafe(v) : '#888888');
@@ -1927,9 +1931,11 @@ function decPts(str) {
 }
 const myName = () => save.name || profName(save.last), myCol = () => profCol(save.last);
 
-function openOnline() {
+let autoRoom = false;   // 온라인에 처음 들어오면 내 방을 바로 만든다 (초대 링크로 왔으면 그 방으로)
+function openOnline(auto = false) {
   netLeave();
   connectRoom();
+  autoRoom = !!auto;
   state = 'online'; mode = 'single'; players = []; focusId = 'mk';
 }
 function openRooms(all) {
@@ -1964,7 +1970,7 @@ async function enterRoom(code, hostPeer) {
   try {
     const r = await roomApi.join('tdot-' + code);
     net = { r, code, host: !hostPeer, hostPeer, me: null, ep: -1, gEp: -1, g: { ep: 0, ph: 'room', m: 'coop', s: 1, a: 0, ord: [] }, inGame: false,
-            hits: {}, seen: {}, got: new Set(), cap: new Set(), pubT: 0, metaT: 0, metaKey: '', lostT: 0, firstSeen: {}, lp: null };
+            hits: {}, seen: {}, got: new Set(), cap: new Set(), pubT: 0, metaT: 0, metaKey: '', lostT: 0, firstSeen: {}, lp: null, popT: {}, inAt: time };
     r.onPeers(() => {}, () => netEnd('연결이 끊겼어요'));
     toRoomScreen();
     publishMeta(true);
@@ -2216,6 +2222,13 @@ function netTick(dt) {
     if (ord.join() !== net.g.ord.join()) net.g = { ...net.g, ord };
   }
   if ((net.metaT -= dt) <= 0) { net.metaT = 0.25; publishMeta(); advertise(); }
+  if (state === 'room') {
+    for (const m of roster()) {
+      if (m.peer in net.popT) continue;
+      net.popT[m.peer] = time;
+      if (!m.me && time - net.inAt > 0.8) { SFX.check(); say(`${m.name} 들어왔어요!`, 1.6); }
+    }
+  }
   if (!net || !net.inGame) return;
   // 친구들 상태 받기
   const byPeer = new Map(peers.map((q) => [q.peer, q]));
@@ -2370,25 +2383,21 @@ function drawRoom() {
   ctx.font = `800 36px ${UI}`; ctx.fillText(`방 ${net.code.toUpperCase()} · 지금 ${ros.length}명`, VW / 2, 66);
   ctx.font = `600 15px ${UI}`; ctx.fillStyle = 'rgba(27,27,47,0.75)';
   ctx.fillText(host ? '초대 링크를 보내면 친구가 바로 이 방으로 들어와요. 들어오는 대로 여기에 나타나요!' : inGameNow ? '지금 게임 중이에요. 다음 판부터 같이 해요!' : '방장이 모드를 고르면 같이 시작해요', VW / 2, 96);
-  // 실제로 들어온 사람만 보여 주고, 자리가 남았으면 '기다리는 중' 칸 하나
-  const n = Math.min(NET_MAX, ros.length + (ros.length < NET_MAX ? 1 : 0));
+  // 내 칸 + 남은 자리는 빈칸(점선). 초대 링크로 들어오는 대로 칸이 뿅 채워진다
+  const n = NET_MAX;
   const w = 196, hh = 150, gap = 16, x0 = (VW - (n * w + (n - 1) * gap)) / 2, y = 116;
   for (let i = 0; i < n; i++) {
     const m = ros[i], x = x0 + i * (w + gap);
-    if (!m) {
-      ctx.setLineDash([8, 7]); ctx.strokeStyle = 'rgba(27,27,47,0.4)'; ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.roundRect(x, y, w, hh, 14); ctx.stroke(); ctx.setLineDash([]);
-      ctx.fillStyle = 'rgba(27,27,47,0.5)'; ctx.font = `700 15px ${UI}`;
-      ctx.fillText('친구 기다리는 중' + '.'.repeat(Math.floor(time * 2) % 4), x + w / 2, y + hh / 2 - 6);
-      ctx.font = `600 12px ${UI}`; ctx.fillText('초대 링크로 들어와요', x + w / 2, y + hh / 2 + 18);
-      continue;
-    }
+    if (!m) { emptySlot(x, y, w, hh, `${i + 1}P 들어올 사람?`, '초대 링크로 들어와요'); continue; }
+    const pop = popScale(net.popT[m.peer]);
+    ctx.save(); ctx.translate(x + w / 2, y + hh / 2); ctx.scale(pop, pop); ctx.translate(-(x + w / 2), -(y + hh / 2));
     sticker(x, y, w, hh, m.me);
     ctx.fillStyle = m.col; ctx.fillRect(x + 14, y + 12, w - 28, 7);
     avatar(x + w / 2, y + 62, 22, m.col, Math.sin(time * 2 + i) > 0 ? 1 : -1, m.lk);
     ctx.fillStyle = COL.ink; ctx.font = `800 18px ${UI}`; ctx.fillText(m.name + (m.me ? ' (나)' : ''), x + w / 2, y + 112);
     ctx.font = `700 12px ${UI}`; ctx.fillStyle = m.host ? COL.red : COL.blue;
     ctx.fillText(m.host ? '방장' : `${i + 1}P`, x + w / 2, y + 134);
+    ctx.restore();
   }
   // 방장: 모드 고르기
   const ok = host && ros.length >= 2 && !inGameNow;
@@ -2461,7 +2470,10 @@ function update(dt) {
     updateColor(dt);
     if (toast) { toast.t -= dt; if (toast.t <= 0) toast = null; }
   } else if (state === 'profiles' || state === 'stages' || state === 'modes' || state === 'multipick' || state === 'online' || state === 'room') {
-    if (state === 'online') tryInvite();
+    if (state === 'online') {
+      tryInvite();
+      if (autoRoom && !inviteCode && roomApi && !net && !netBusy) { autoRoom = false; createRoom(); }
+    }
     if (realPressed.menu) {
       if (state === 'profiles') { if (profFor === 'online') openMultiPick(); else goTitle(); }
       else if (state === 'multipick') goTitle();
@@ -3388,38 +3400,32 @@ function recLines(r) {
 function drawProfiles() {
   drawGrid(time * 20, 0);
   ctx.textAlign = 'center'; ctx.fillStyle = COL.ink; ctx.textBaseline = 'alphabetic';
-  ctx.font = `800 40px ${UI}`; ctx.fillText(profFor === 'online' ? '온라인에서 누구로 할까요?' : '누구로 할까요?', VW / 2, 92);
+  ctx.font = `800 40px ${UI}`; ctx.fillText(profFor === 'online' ? '온라인 같이 하기' : '내 캐릭터', VW / 2, 92);
   ctx.font = `600 16px ${UI}`; ctx.fillStyle = 'rgba(27,27,47,0.75)';
-  ctx.fillText('펜마다 기록이 따로 저장돼요. 내 펜을 고르고, 꾸미기에서 색·눈·아이템을 바꿔요!', VW / 2, 126);
-  const w = 198, hh = 270, gap = 18, x0 = (VW - (4 * w + 3 * gap)) / 2;
-  PROFILES.forEach((q, i) => {
-    const x = x0 + i * (w + gap), y = 158, r = rec(q.id);
-    const on = btn('prof-' + q.id, x, y, w, hh, () => pickProfile(q.id));
-    const lift = sticker(x, y, w, hh, on), col = profCol(q.id);
-    ctx.fillStyle = col; ctx.fillRect(x + 14, y + 14 + lift, w - 28, 8);
-    avatar(x + w / 2, y + 72 + lift, 28, col, 1, lookOf(q.id));
-    ctx.textAlign = 'center'; ctx.fillStyle = COL.ink; ctx.font = `800 22px ${UI}`; ctx.fillText(profName(q.id), x + w / 2, y + 138 + lift);
-    ctx.font = `600 13px ${UI}`;
-    recLines(r).forEach((l, k) => { ctx.fillStyle = k === 0 && r.cleared < 0 ? COL.red : 'rgba(27,27,47,0.75)'; ctx.fillText(l, x + w / 2, y + 170 + k * 22 + lift); });
-    if (save.last === q.id) { ctx.font = `700 12px ${UI}`; ctx.fillStyle = COL.blue; ctx.fillText('지난번에 한 펜', x + w / 2, y + hh - 12 + lift); }
-  });
-  // 색 바꾸기 (색상환) 버튼은 카드 다음 순서로 (키보드 ←→가 카드끼리 먼저 움직이게)
-  PROFILES.forEach((q, i) => {
-    const x = x0 + i * (w + gap), y = 158;
-    const cb = { x: x + 24, y: y + hh + 12, w: w - 48, h: 34 };
-    const con = btn('cus-' + q.id, cb.x, cb.y, cb.w, cb.h, () => openCustom(q.id, () => openProfiles(profFor)));
-    ctx.fillStyle = con ? '#e3ebfc' : '#fffdf7'; ctx.strokeStyle = con ? COL.blue : COL.ink; ctx.lineWidth = con ? 3 : 2;
-    ctx.beginPath(); ctx.roundRect(cb.x, cb.y, cb.w, cb.h, 17); ctx.fill(); ctx.stroke();
-    for (let k = 0; k < 6; k++) {
-      ctx.fillStyle = rgbHex(...hsvRgb(k * 60, 0.75, 0.9));
-      ctx.beginPath(); ctx.moveTo(cb.x + 22, cb.y + 17); ctx.arc(cb.x + 22, cb.y + 17, 10, k * TAU / 6, (k + 1) * TAU / 6); ctx.fill();
-    }
-    ctx.fillStyle = COL.ink; ctx.font = `800 14px ${UI}`; ctx.textBaseline = 'middle'; ctx.fillText('꾸미기', cb.x + cb.w / 2 + 10, cb.y + 18); ctx.textBaseline = 'alphabetic';
-  });
+  ctx.fillText('카드를 눌러 시작해요. 꾸미기에서 색·눈·아이템을 바꿀 수 있어요!', VW / 2, 126);
+  const id = save.last, w = 320, hh = 290, x = VW / 2 - w / 2, y = 146, r = rec(id), col = profCol(id);
+  const on = btn('prof-me', x, y, w, hh, () => pickProfile(id));
+  const lift = sticker(x, y, w, hh, on);
+  ctx.fillStyle = col; ctx.fillRect(x + 16, y + 16 + lift, w - 32, 9);
+  avatar(x + w / 2, y + 80 + lift, 40, col, Math.sin(time * 2) > 0 ? 1 : -1, lookOf(id));
+  ctx.textAlign = 'center'; ctx.fillStyle = COL.ink; ctx.font = `800 26px ${UI}`; ctx.fillText(myName(), x + w / 2, y + 160 + lift);
+  ctx.font = `600 14px ${UI}`;
+  recLines(r).forEach((l, k) => { ctx.fillStyle = k === 0 && r.cleared < 0 ? COL.red : 'rgba(27,27,47,0.75)'; ctx.fillText(l, x + w / 2, y + 190 + k * 21 + lift); });
+  ctx.font = `800 17px ${UI}`; ctx.fillStyle = COL.blue; ctx.fillText('시작 ▶', x + w / 2, y + hh - 10 + lift);
+  // 꾸미기 (색·눈·아이템)
+  const cb = { x: VW / 2 - 90, y: y + hh + 10, w: 180, h: 38 };
+  const con = btn('cus-me', cb.x, cb.y, cb.w, cb.h, () => openCustom(id, () => openProfiles(profFor)));
+  ctx.fillStyle = con ? '#e3ebfc' : '#fffdf7'; ctx.strokeStyle = con ? COL.blue : COL.ink; ctx.lineWidth = con ? 3 : 2;
+  ctx.beginPath(); ctx.roundRect(cb.x, cb.y, cb.w, cb.h, 19); ctx.fill(); ctx.stroke();
+  for (let k = 0; k < 6; k++) {
+    ctx.fillStyle = rgbHex(...hsvRgb(k * 60, 0.75, 0.9));
+    ctx.beginPath(); ctx.moveTo(cb.x + 24, cb.y + 19); ctx.arc(cb.x + 24, cb.y + 19, 11, k * TAU / 6, (k + 1) * TAU / 6); ctx.fill();
+  }
+  ctx.fillStyle = COL.ink; ctx.font = `800 15px ${UI}`; ctx.textBaseline = 'middle'; ctx.fillText('꾸미기', cb.x + cb.w / 2 + 12, cb.y + 20); ctx.textBaseline = 'alphabetic';
   backButton(() => (profFor === 'online' ? openMultiPick() : goTitle()));
-  saveStatus(496);
+  saveStatus(510);
   ctx.textAlign = 'center'; ctx.font = `700 15px ${UI}`; ctx.fillStyle = COL.ink;
-  ctx.fillText(isTouch ? '카드를 눌러 시작' : '←→로 고르고 Enter', VW / 2, 522);
+  ctx.fillText(isTouch ? '카드를 눌러 시작' : 'Enter로 시작', VW / 2, 532);
 }
 function drawStages() {
   drawGrid(time * 20, 0);
@@ -3478,6 +3484,26 @@ function drawStages() {
     ctx.fillText(toast.text, VW / 2, 510); ctx.globalAlpha = 1;
   }
 }
+// 아직 아무도 없는 자리: 점선 칸에 +
+function emptySlot(x, y, w, hh, l1, l2) {
+  ctx.save();
+  ctx.setLineDash([8, 7]); ctx.strokeStyle = 'rgba(27,27,47,0.45)'; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.roundRect(x, y, w, hh, 14); ctx.stroke(); ctx.setLineDash([]);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = 'rgba(27,27,47,0.45)';
+  const big = hh > 180, cy = y + hh / 2;
+  ctx.font = `800 ${big ? 40 : 32}px ${UI}`; ctx.fillText('+', x + w / 2, cy + (big ? -10 : -12));
+  ctx.font = `700 ${big ? 15 : 14}px ${UI}`; ctx.fillText(l1, x + w / 2, cy + (big ? 28 : 18));
+  ctx.font = `600 ${big ? 13 : 12}px ${UI}`; ctx.fillText(l2, x + w / 2, cy + (big ? 52 : 38));
+  ctx.restore();
+}
+// 칸이 채워질 때 '뿅' (0 → 조금 크게 → 1)
+function popScale(t0) {
+  if (t0 == null) return 1;
+  const a = clamp((time - t0) / 0.35, 0, 1);
+  if (a >= 1) return 1;
+  const c1 = 1.9, c3 = c1 + 1, u = a - 1;
+  return Math.max(0.01, 1 + c3 * u * u * u + c1 * u * u);
+}
 function drawLobby() {
   drawGrid(time * 20, 0);
   ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = COL.ink;
@@ -3487,21 +3513,16 @@ function drawLobby() {
     : '내 점프키를 눌러 들어와요:  1P  W 또는 Space   ·   2P  ↑   ·   게임패드  A', VW / 2, 112);
   ctx.font = `600 14px ${UI}`; ctx.fillStyle = 'rgba(27,27,47,0.6)';
   ctx.fillText('들어온 뒤: 이동키로 색 바꾸기 → 점프키로 준비!', VW / 2, 136);
-  const n = Math.max(1, Math.min(maxSeats(), seats.length + 1)), w = n <= 2 ? 250 : 200, hh = 236, gap = 18, x0 = (VW - (n * w + (n - 1) * gap)) / 2, y = 156;
+  const n = Math.max(1, maxSeats()), w = n <= 2 ? 250 : 200, hh = 236, gap = 18, x0 = (VW - (n * w + (n - 1) * gap)) / 2, y = 156;
   for (let i = 0; i < n; i++) {
     const st = seats[i], x = x0 + i * (w + gap);
-    if (!st) {
-      ctx.setLineDash([8, 7]); ctx.strokeStyle = 'rgba(27,27,47,0.45)'; ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.roundRect(x, y, w, hh, 14); ctx.stroke(); ctx.setLineDash([]);
-      ctx.fillStyle = 'rgba(27,27,47,0.45)'; ctx.font = `800 40px ${UI}`; ctx.fillText('+', x + w / 2, y + 108);
-      ctx.font = `700 15px ${UI}`; ctx.fillText(`${i + 1}P 들어올 사람?`, x + w / 2, y + 146);
-      ctx.font = `600 13px ${UI}`; ctx.fillText('점프키를 눌러 참가', x + w / 2, y + 170);
-      continue;
-    }
+    if (!st) { emptySlot(x, y, w, hh, `${i + 1}P 들어올 사람?`, '점프키를 눌러 참가'); continue; }
+    const pop = popScale(st.t);
+    ctx.save(); ctx.translate(x + w / 2, y + hh / 2); ctx.scale(pop, pop); ctx.translate(-(x + w / 2), -(y + hh / 2));
     const q = { col: profCol(st.prof), name: profName(st.prof) }, r = rec(st.prof);
     sticker(x, y, w, hh, st.ready);
     ctx.fillStyle = q.col; ctx.fillRect(x + 14, y + 14, w - 28, 8);
-    ctx.fillStyle = COL.ink; ctx.font = `800 15px ${UI}`; ctx.fillText(`${i + 1}P · ${SLOT_NAMES[st.slot]}`, x + w / 2, y + 44);
+    ctx.fillStyle = COL.ink; ctx.font = `800 15px ${UI}`; ctx.fillText(`${i + 1}P · ${SLOT_NAMES[st.slot]}`, x + w / 2, y + 44, w - 22);
     avatar(x + w / 2, y + 92, 26, q.col, Math.sin(time * 2 + i) > 0 ? 1 : -1, lookOf(st.prof));
     if (!st.ready) {
       ctx.font = `800 22px ${UI}`; ctx.fillStyle = 'rgba(27,27,47,0.5)';
@@ -3514,6 +3535,7 @@ function drawLobby() {
     ctx.font = `800 17px ${UI}`;
     ctx.fillStyle = st.ready ? COL.blue : 'rgba(27,27,47,0.55)';
     ctx.fillText(st.ready ? '준비 완료!' : '점프키 = 준비', x + w / 2, y + 210);
+    ctx.restore();
   }
   backButton(openMultiPick);
   const ok = canStart(), bw = 240, bx = VW / 2 - bw / 2, by = 414;
