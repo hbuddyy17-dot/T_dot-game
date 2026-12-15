@@ -15,6 +15,7 @@ canvas{display:block;background:#f4efe4;box-shadow:0 10px 40px rgba(0,0,0,.45);o
 .tb.act{background:rgba(43,89,195,.45)}
 .tb[data-k=left]{left:18px}.tb[data-k=right]{left:102px}
 .tb[data-k=pen]{right:102px}.tb[data-k=jump]{right:18px}
+#menuBtn{position:absolute;top:14px;right:14px;width:48px;height:48px;border-radius:12px;background:rgba(244,239,228,.85);border:3px solid rgba(27,27,47,.55);color:#1b1b2f;font:800 22px system-ui,sans-serif;display:flex;align-items:center;justify-content:center;pointer-events:auto;touch-action:none}
 </style>
 </head>
 <body>
@@ -24,6 +25,7 @@ canvas{display:block;background:#f4efe4;box-shadow:0 10px 40px rgba(0,0,0,.45);o
   <div class="tb" data-k="right">▶</div>
   <div class="tb" data-k="pen">펜</div>
   <div class="tb" data-k="jump">▲</div>
+  <div id="menuBtn" aria-label="메뉴로">≡</div>
 </div>
 <script src="src/level.js"></script>
 <script src="src/game.js"></script>

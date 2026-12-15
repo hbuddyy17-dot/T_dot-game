@@ -39,7 +39,7 @@ resize();
 
 // ---------- 입력 ----------
 const keys = { left: false, right: false, jump: false, pen: false };
-const pressed = { jump: false, pen: false, start: false, restart: false };
+const pressed = { jump: false, pen: false, start: false, restart: false, menu: false };
 const KEYMAP = {
   ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
   Space: 'jump', KeyZ: 'jump', ArrowUp: 'jump', KeyW: 'jump', KeyJ: 'jump',
@@ -51,6 +51,11 @@ function press(k) {
 }
 addEventListener('keydown', (e) => {
   audioInit();
+  if (state === 'title') {
+    if (e.code === 'ArrowLeft' || e.code === 'KeyA') sel = 'pc';
+    if (e.code === 'ArrowRight' || e.code === 'KeyD') sel = 'mobile';
+  }
+  if (e.code === 'Escape') pressed.menu = true;
   const k = KEYMAP[e.code];
   if (k) { press(k); e.preventDefault(); }
   if (e.code === 'Enter' || e.code === 'Space') pressed.start = true;
@@ -62,19 +67,49 @@ addEventListener('keyup', (e) => {
 });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 
+// ---------- 기기 선택 (PC / 모바일) ----------
 const touchEl = document.getElementById('touch');
-const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
-if (isTouch) touchEl.classList.add('on');
+const detected = (matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window) ? 'mobile' : 'pc';
+let device = detected;
+try { const v = localStorage.getItem('tdot.device'); if (v === 'pc' || v === 'mobile') device = v; } catch (e) { /* 저장소 없음 */ }
+let sel = device;                 // 시작 화면에서 현재 고른 카드
+let isTouch = device === 'mobile';
+function setDevice(d) {
+  device = sel = d; isTouch = d === 'mobile';
+  try { localStorage.setItem('tdot.device', d); } catch (e) { /* 저장 못 해도 진행 */ }
+}
+const CARDS = [
+  { id: 'pc', x: VW / 2 - 290, y: 262, w: 270, h: 150, name: 'PC', sub: '키보드로 조작' },
+  { id: 'mobile', x: VW / 2 + 20, y: 262, w: 270, h: 150, name: '모바일', sub: '화면 터치 버튼으로 조작' },
+];
+const cardAt = (q) => CARDS.find((c) => q.x >= c.x && q.x <= c.x + c.w && q.y >= c.y && q.y <= c.y + c.h);
+// 기기별 조작 표기 (표지판, 안내문에 사용)
+function txt(str) {
+  const m = isTouch ? { MOVE: '◀▶', JUMP: '▲', PEN: '펜 버튼을' } : { MOVE: '←→', JUMP: 'Space', PEN: 'X를' };
+  return str.replace(/\{MOVE\}/g, m.MOVE).replace(/\{JUMP\}/g, m.JUMP).replace(/\{PEN를\}/g, m.PEN);
+}
+let tap = null;
+function toCanvas(e) {
+  const r = cvs.getBoundingClientRect();
+  return { x: ((e.clientX - r.left) * VW) / r.width, y: ((e.clientY - r.top) * VH) / r.height };
+}
+document.getElementById('menuBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); pressed.menu = true; });
 touchEl.querySelectorAll('.tb').forEach((b) => {
   const k = b.dataset.k;
-  const down = (e) => { e.preventDefault(); audioInit(); press(k); pressed.start = true; b.classList.add('act'); };
+  const down = (e) => { e.preventDefault(); audioInit(); press(k); b.classList.add('act'); };
   const up = (e) => { e.preventDefault(); keys[k] = false; b.classList.remove('act'); };
   b.addEventListener('pointerdown', down);
   b.addEventListener('pointerup', up);
   b.addEventListener('pointercancel', up);
   b.addEventListener('pointerleave', up);
 });
-cvs.addEventListener('pointerdown', () => { audioInit(); pressed.start = true; });
+cvs.addEventListener('pointerdown', (e) => { audioInit(); tap = toCanvas(e); });
+cvs.addEventListener('pointermove', (e) => {
+  if (state !== 'title' || e.pointerType !== 'mouse') return;
+  const c = cardAt(toCanvas(e));
+  if (c) sel = c.id;
+  cvs.style.cursor = c ? 'pointer' : '';
+});
 
 // ---------- 사운드 (WebAudio 합성) ----------
 let AC = null;
@@ -538,7 +573,12 @@ function update(dt) {
   time += dt;
   if (shake > 0) shake -= dt;
   if (state === 'title') {
-    if (pressed.start) { newGame(); state = 'play'; }
+    let pick = null;
+    if (tap) { const c = cardAt(tap); if (c) pick = c.id; }
+    else if (pressed.start) pick = sel;
+    if (pick) { setDevice(pick); newGame(); state = 'play'; cvs.style.cursor = ''; }
+  } else if (pressed.menu) {
+    state = 'title'; stroke = null; sel = device;
   } else if (state === 'play') {
     stats.time += dt;
     if (pressed.restart) { spawnPlayer(); say('다시!', 0.8); }
@@ -561,9 +601,11 @@ function update(dt) {
   } else if (state === 'clear') {
     stateT += dt;
     updateParts(dt);
-    if (stateT > 1 && pressed.start) { newGame(); state = 'play'; }
+    if (stateT > 1 && (pressed.start || tap)) { newGame(); state = 'play'; }
   }
   for (const k in pressed) pressed[k] = false;
+  tap = null;
+  touchEl.classList.toggle('on', isTouch && state !== 'title');
 }
 
 // ---------- 그리기 ----------
@@ -627,6 +669,7 @@ function drawTiles(cx, cy) {
 }
 function drawSign(s) {
   ctx.font = `600 15px ${UI}`;
+  s = { ...s, lines: s.lines.map(txt) };
   const w = Math.max(...s.lines.map((l) => ctx.measureText(l).width)) + 28, h = s.lines.length * 21 + 18;
   const x = s.x - w / 2, y = s.y - s.lift - h;
   ctx.strokeStyle = COL.ink; ctx.lineWidth = 3;
@@ -789,7 +832,7 @@ function drawHUD() {
   ctx.textAlign = 'right'; ctx.fillText(fmtTime(stats.time), 374, 58);
   if (!isTouch) {
     ctx.textAlign = 'right'; ctx.font = `600 13px ${UI}`; ctx.fillStyle = 'rgba(27,27,47,0.65)';
-    ctx.fillText('←→ 이동 · Space 점프 · X 꾹 누르기 = 펜 · R 다시', VW - 16, 26);
+    ctx.fillText('←→ 이동 · Space 점프 · X 꾹 누르기 = 펜 · R 다시 · Esc 메뉴', VW - 16, 26);
   }
   if (toast) {
     ctx.globalAlpha = clamp(toast.t * 3, 0, 1);
@@ -811,11 +854,43 @@ function drawPanel(title, rows, foot) {
   ctx.font = `600 15px ${UI}`; ctx.fillStyle = 'rgba(27,27,47,0.7)';
   ctx.fillText(foot, VW / 2, y + h - 22);
 }
+function drawDeviceIcon(id, x, y) {
+  ctx.strokeStyle = COL.ink; ctx.lineWidth = 2.5; ctx.fillStyle = '#fff';
+  if (id === 'pc') {
+    ctx.beginPath(); ctx.roundRect(x - 48, y - 22, 96, 44, 7); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = COL.ink;
+    for (let r = 0; r < 3; r++) for (let c = 0; c < 8 - r; c++) ctx.fillRect(x - 40 + r * 5 + c * 10.5, y - 15 + r * 10, 7, 6);
+    ctx.fillRect(x - 22, y + 13, 44, 4);
+  } else {
+    ctx.beginPath(); ctx.roundRect(x - 20, y - 32, 40, 64, 8); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#dfe8fb'; ctx.fillRect(x - 14, y - 24, 28, 42);
+    ctx.fillStyle = COL.ink; ctx.beginPath(); ctx.arc(x, y + 25, 2.6, 0, TAU); ctx.fill();
+    ctx.fillStyle = COL.blue; ctx.beginPath(); ctx.arc(x - 6, y + 10, 3.5, 0, TAU); ctx.arc(x + 7, y + 10, 3.5, 0, TAU); ctx.fill();
+  }
+}
+function drawCard(c) {
+  const on = sel === c.id, lift = on ? -5 : 0, cx = c.x + c.w / 2;
+  ctx.save(); ctx.translate(0, lift);
+  ctx.fillStyle = 'rgba(27,27,47,0.15)'; ctx.beginPath(); ctx.roundRect(c.x + 5, c.y + 7 - lift, c.w, c.h, 14); ctx.fill();
+  ctx.fillStyle = on ? '#e3ebfc' : '#fffdf7'; ctx.strokeStyle = on ? COL.blue : COL.ink; ctx.lineWidth = on ? 4 : 2.5;
+  ctx.beginPath(); ctx.roundRect(c.x, c.y, c.w, c.h, 14); ctx.fill(); ctx.stroke();
+  drawDeviceIcon(c.id, cx, c.y + 50);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = COL.ink;
+  ctx.font = `800 24px ${UI}`; ctx.fillText(c.name, cx, c.y + 113);
+  ctx.font = `600 14px ${UI}`; ctx.fillStyle = 'rgba(27,27,47,0.7)'; ctx.fillText(c.sub, cx, c.y + 136);
+  if (c.id === detected) {
+    ctx.font = `700 12px ${UI}`;
+    const t = '이 기기 추천', w = ctx.measureText(t).width + 16;
+    ctx.fillStyle = COL.red; ctx.beginPath(); ctx.roundRect(c.x + c.w - w - 10, c.y + 10, w, 22, 11); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.fillText(t, c.x + c.w - w / 2 - 10, c.y + 25);
+  }
+  ctx.restore();
+}
 function drawTitle() {
   drawGrid(time * 20, 0);
   // 제목 뒤로 점이 선을 그리며 날아다닌다
   const P = [];
-  for (let s = time - 2.2; s <= time; s += 0.02) P.push({ x: VW / 2 + Math.sin(s * 0.9) * 330, y: 330 + Math.sin(s * 1.8) * 70 });
+  for (let s = time - 2.2; s <= time; s += 0.02) P.push({ x: VW / 2 + Math.sin(s * 0.9) * 400, y: 330 + Math.sin(s * 1.8) * 120 });
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   path(P, 0, 0); ctx.strokeStyle = COL.blue; ctx.lineWidth = 6; ctx.stroke();
   const h = P[P.length - 1];
@@ -823,13 +898,18 @@ function drawTitle() {
   ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(h.x - 3, h.y - 12, 3, 0, TAU); ctx.arc(h.x + 5, h.y - 12, 3, 0, TAU); ctx.fill();
 
   ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = COL.ink;
-  ctx.font = `800 104px ${UI}`; ctx.fillText('T_dot', VW / 2, 190);
-  ctx.font = `600 24px ${UI}`; ctx.fillText('움직임이 곧 선이 되는 플랫포머', VW / 2, 232);
-  ctx.font = `600 16px ${UI}`; ctx.fillStyle = 'rgba(27,27,47,0.75)';
-  ctx.fillText('←→ 이동   ·   Space 점프   ·   X를 꾹 누르면 펜이 내려가요', VW / 2, 450);
+  ctx.font = `800 92px ${UI}`; ctx.fillText('T_dot', VW / 2, 135);
+  ctx.font = `600 22px ${UI}`; ctx.fillText('움직임이 곧 선이 되는 플랫포머', VW / 2, 176);
+  ctx.font = `700 18px ${UI}`; ctx.fillText('어떤 기기로 플레이하나요?', VW / 2, 236);
+  for (const c of CARDS) drawCard(c);
+
+  ctx.textAlign = 'center'; ctx.font = `600 15px ${UI}`; ctx.fillStyle = 'rgba(27,27,47,0.75)';
+  ctx.fillText(sel === 'mobile'
+    ? '◀▶ 이동  ·  ▲ 점프  ·  펜 버튼을 꾹 누르면 펜이 내려가요'
+    : '←→ 이동  ·  Space 점프  ·  X를 꾹 누르면 펜이 내려가요', VW / 2, 458);
   if (Math.floor(time * 2) % 2 === 0) {
-    ctx.font = `800 22px ${UI}`; ctx.fillStyle = COL.red;
-    ctx.fillText(isTouch ? '화면을 눌러 시작' : 'Enter 또는 Space로 시작', VW / 2, 494);
+    ctx.font = `800 20px ${UI}`; ctx.fillStyle = COL.red;
+    ctx.fillText(detected === 'mobile' ? '원하는 카드를 눌러 시작' : '←→로 고르고 Enter  ·  카드를 클릭해도 시작돼요', VW / 2, 496);
   }
 }
 function render() {
@@ -877,6 +957,6 @@ function frame(now) {
 requestAnimationFrame(frame);
 
 // 디버그/테스트용 훅
-window.TDOT = { get state() { return state; }, get p() { return p; }, get ink() { return ink; }, get lines() { return lines; }, get stats() { return stats; }, get hp() { return hp; }, get enemies() { return enemies; }, get stroke() { return stroke; },
+window.TDOT = { get state() { return state; }, get p() { return p; }, get ink() { return ink; }, get lines() { return lines; }, get stats() { return stats; }, get hp() { return hp; }, get enemies() { return enemies; }, get stroke() { return stroke; }, get device() { return device; }, get sel() { return sel; },
   keys, pressed, set manual(v) { manual = v; }, step(n = 1) { for (let i = 0; i < n; i++) update(DT); render(); }, cand: () => candidatePoly() };
 })();
