@@ -321,6 +321,8 @@ const PROF = Object.fromEntries(PROFILES.map((q) => [q.id, q]));
 const EYES = [
   ['normal', '기본'], ['sparkle', '반짝반짝'], ['angry', '화남'], ['sly', '음흉'], ['sleepy', '졸림'],
   ['happy', '헤헤'], ['dot', '콩알'], ['wink', '윙크'], ['wow', '깜짝'],
+  ['heart', '하트눈'], ['star', '별눈'], ['teary', '울먹'], ['lashes', '속눈썹'], ['squint', '질끈'],
+  ['dizzy', '어질어질'], ['ko', '기절'], ['meh', '시큰둥'],
 ];
 const ITEMS = [
   ['none', '없음'], ['cap', '펜 뚜껑'], ['crown', '왕관'], ['party', '파티 고깔'], ['bow', '리본'], ['beanie', '비니'],
@@ -3155,7 +3157,7 @@ function drawEyes(kind, f, ly, blink, dark) {
   const oval = (x, y, rx, ry, c) => { ctx.fillStyle = c; ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, TAU); ctx.fill(); };
   const arc = (x, y, up) => { ctx.beginPath(); ctx.arc(x, y + (up ? 1.2 : -1.2), 2.6, up ? Math.PI * 1.1 : Math.PI * 0.1, up ? Math.PI * 1.9 : Math.PI * 0.9); ctx.stroke(); };
   ctx.strokeStyle = dark ? '#fff' : K; ctx.lineWidth = 1.6; ctx.lineCap = 'round';
-  if (blink && (kind === 'normal' || kind === 'sparkle' || kind === 'wow' || kind === 'angry')) { pair((x, y) => { ctx.beginPath(); ctx.moveTo(x - 2.4, y); ctx.lineTo(x + 2.4, y); ctx.stroke(); }); return; }
+  if (blink && ['normal', 'sparkle', 'wow', 'angry', 'teary', 'lashes', 'meh'].includes(kind)) { pair((x, y) => { ctx.beginPath(); ctx.moveTo(x - 2.4, y); ctx.lineTo(x + 2.4, y); ctx.stroke(); }); return; }
   switch (kind) {
     case 'sparkle':
       pair((x, y) => { oval(x, y, 3.1, 3.9, W); oval(x + f * 0.4, y + 0.4, 2.2, 2.8, K); oval(x + f * 0.4 - 0.9, y - 0.8, 0.95, 0.95, W); oval(x + f * 0.4 + 0.8, y + 1.2, 0.5, 0.5, W); });
@@ -3183,6 +3185,62 @@ function drawEyes(kind, f, ly, blink, dark) {
       arc(lx + 3.6, -0.5 + ly, true);
       break;
     case 'wow': pair((x, y) => { oval(x, y, 3.3, 3.6, W); oval(x + f * 0.3, y, 0.9, 0.9, K); }); break;
+    case 'heart': {   // 두근두근: 하트가 콩닥 뛴다
+      const sz = 3.1 * (1 + Math.max(0, Math.sin(time * 9)) * 0.14);
+      pair((x, y) => {
+        ctx.beginPath(); ctx.moveTo(x, y + sz);
+        ctx.bezierCurveTo(x - sz * 1.9, y - sz * 0.3, x - sz * 0.8, y - sz * 1.55, x, y - sz * 0.5);
+        ctx.bezierCurveTo(x + sz * 0.8, y - sz * 1.55, x + sz * 1.9, y - sz * 0.3, x, y + sz);
+        ctx.fillStyle = '#ff3d6e'; ctx.fill(); ctx.lineWidth = 1.1; ctx.strokeStyle = dark ? '#fff' : K; ctx.stroke();
+        oval(x - sz * 0.6, y - sz * 0.45, 0.7, 0.55, 'rgba(255,255,255,0.85)');
+      });
+      break;
+    }
+    case 'star':
+      pair((x, y, s) => {
+        ctx.save(); ctx.translate(x, y + 0.3); ctx.rotate(s * 0.12 + Math.sin(time * 3) * 0.08);
+        ctx.beginPath();
+        for (let k = 0; k < 10; k++) { const a = -Math.PI / 2 + k * Math.PI / 5, rr = k % 2 ? 1.6 : 4; ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); }
+        ctx.closePath(); ctx.fillStyle = '#ffd34d'; ctx.fill(); ctx.lineWidth = 1.1; ctx.strokeStyle = dark ? '#fff' : K; ctx.stroke();
+        ctx.restore();
+      });
+      break;
+    case 'teary':   // 울먹: 큰 눈망울 + 팔자 눈썹 + 눈물 글썽
+      pair((x, y, s) => {
+        oval(x, y + 0.4, 3, 3.6, W); oval(x + f * 0.5, y + 0.2, 2, 2.4, K);
+        oval(x + f * 0.5 - 0.8, y - 0.8, 0.85, 0.85, W); oval(x + f * 0.5 + 0.7, y + 1.1, 0.45, 0.45, W);
+        ctx.strokeStyle = dark ? '#fff' : K; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(x + s * 3.4, y - 3.8); ctx.lineTo(x - s * 2.2, y - 5.6); ctx.stroke();
+        const dy = ((time * 0.7 + (s > 0 ? 0.5 : 0)) % 1) * 3;
+        ctx.fillStyle = '#6ec3ff'; ctx.beginPath(); ctx.moveTo(x + s * 2.6, y + 2.6 + dy); ctx.quadraticCurveTo(x + s * 4.2, y + 5 + dy, x + s * 2.6, y + 5.6 + dy); ctx.quadraticCurveTo(x + s * 1.1, y + 5 + dy, x + s * 2.6, y + 2.6 + dy); ctx.fill();
+      });
+      break;
+    case 'lashes':
+      pair((x, y, s) => {
+        oval(x, y, 2.8, 3.5, W); oval(x + f, y + 0.5, 1.5, 1.5, K); oval(x + f - 0.5, y - 0.1, 0.5, 0.5, W);
+        ctx.strokeStyle = dark ? '#fff' : K; ctx.lineWidth = 1.2;
+        for (let k = 0; k < 3; k++) { const a = -Math.PI / 2 + s * (0.3 + k * 0.42); ctx.beginPath(); ctx.moveTo(x + Math.cos(a) * 2.6, y + Math.sin(a) * 3.3); ctx.lineTo(x + Math.cos(a) * 4.6, y + Math.sin(a) * 5.2); ctx.stroke(); }
+      });
+      break;
+    case 'squint':   // > <
+      pair((x, y, s) => { ctx.lineWidth = 1.8; ctx.beginPath(); ctx.moveTo(x + s * 2.2, y - 2.3); ctx.lineTo(x - s * 1.9, y + 0.2); ctx.lineTo(x + s * 2.2, y + 2.6); ctx.stroke(); });
+      break;
+    case 'dizzy':   // 빙글빙글 소용돌이
+      pair((x, y, s) => {
+        ctx.save(); ctx.translate(x, y + 0.4); ctx.rotate(time * 5 * s); ctx.lineWidth = 1.2; ctx.beginPath();
+        for (let t = 0; t <= Math.PI * 4; t += 0.25) ctx.lineTo(Math.cos(t) * t * 0.27, Math.sin(t) * t * 0.27);
+        ctx.stroke(); ctx.restore();
+      });
+      break;
+    case 'ko':   // X X
+      pair((x, y) => { ctx.lineWidth = 1.7; ctx.beginPath(); ctx.moveTo(x - 2.2, y - 1.8); ctx.lineTo(x + 2.2, y + 2.6); ctx.moveTo(x + 2.2, y - 1.8); ctx.lineTo(x - 2.2, y + 2.6); ctx.stroke(); });
+      break;
+    case 'meh':   // 반쯤 감은 눈, 눈동자는 아래로
+      pair((x, y) => {
+        ctx.save(); ctx.beginPath(); ctx.rect(x - 4, y + 0.9, 8, 6); ctx.clip();
+        oval(x, y + 0.6, 2.8, 3.2, W); oval(x + f * 0.4, y + 2.4, 1.4, 1.3, K); ctx.restore();
+        ctx.strokeStyle = dark ? '#fff' : K; ctx.lineWidth = 1.9; ctx.beginPath(); ctx.moveTo(x - 3.1, y + 0.9); ctx.lineTo(x + 3.1, y + 0.9); ctx.stroke();
+      });
+      break;
     default: pair((x, y) => { oval(x, y, 2.6, 3.4, W); oval(x + f, y + 0.5, 1.4, 1.4, K); });
   }
 }
@@ -3245,13 +3303,15 @@ function drawItem(id, f, col, wob, back) {
       for (let k = 0; k < 5; k++) { const a = (k / 5) * TAU - 0.3; circ(Math.cos(a) * 3.4, Math.sin(a) * 3.4, 2.6, '#ffb3d1'); }
       circ(0, 0, 2.3, '#ffd34d'); ctx.restore(); break;
     case 'sprout': {
-      const w = wob || { x: 0, y: 0, rot: 0 }, air = clamp(Math.abs(w.y) / 4, 0, 1);
-      const sway = clamp(w.rot * 2.2 - w.x * 0.08, -0.5, 0.5), tx = Math.sin(sway) * 6.5;
-      const flap = Math.sin(time * 26) * 0.55 * air;   // 날 때 팔랑
+      // 쉴 때는 잎이 V자로 위로 솟아 있고, 점프에 맞춰 위아래로 움직인다
+      // w.y > 0: 뛰어오르거나 착지하는 순간(잎이 아래로 눌림), w.y < 0: 떨어지는 중(잎이 위로 번쩍)
+      const w = wob || { x: 0, y: 0, rot: 0 };
+      const sway = clamp(w.rot * 1.4 - w.x * 0.06, -0.3, 0.3), tx = Math.sin(sway) * 4;
+      const fold = w.y > 0 ? Math.min(w.y * 0.42, 1.2) : Math.max(w.y * 0.07, -0.5);
       ctx.strokeStyle = '#2f8a4b'; ctx.lineWidth = 1.9; ctx.beginPath(); ctx.moveTo(0, -10.6); ctx.quadraticCurveTo(tx * 0.3 + f * 0.8, -14.5, tx, -17.2); ctx.stroke();
       ctx.strokeStyle = K; ctx.lineWidth = lw;
       for (const sd of [-1, 1]) {
-        ctx.save(); ctx.translate(tx, -17); ctx.rotate(sd * (0.62 + flap * (sd > 0 ? 1 : -1) + Math.min(w.y, 0) * -0.05 * sd) + sway);
+        ctx.save(); ctx.translate(tx, -17); ctx.rotate(sd * (-0.72 + fold) + sway);
         ctx.fillStyle = '#5cc46e'; ctx.beginPath(); ctx.ellipse(sd * 4, 0, 4.4, 2.2, 0, 0, TAU); ctx.fill(); ctx.stroke();
         ctx.strokeStyle = 'rgba(27,27,47,0.3)'; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.moveTo(sd * 1, 0); ctx.lineTo(sd * 6.6, 0); ctx.stroke(); ctx.restore();
       }
