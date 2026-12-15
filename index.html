@@ -14,7 +14,8 @@ canvas{display:block;background:#f4efe4;box-shadow:0 10px 40px rgba(0,0,0,.45);o
 .tb{position:absolute;bottom:20px;width:72px;height:72px;border-radius:50%;background:rgba(244,239,228,.25);border:3px solid rgba(27,27,47,.55);color:#1b1b2f;font:800 20px system-ui,sans-serif;display:flex;align-items:center;justify-content:center;pointer-events:auto;touch-action:none}
 .tb.act{background:rgba(43,89,195,.45)}
 .tb[data-k=left]{left:18px}.tb[data-k=right]{left:102px}
-.tb[data-k=pen]{right:102px}.tb[data-k=jump]{right:18px}
+.tb[data-k=act]{right:22px;bottom:18px;width:104px;height:104px;flex-direction:column;font-size:30px;line-height:1}
+.tb small{font:700 10px/1.25 system-ui,sans-serif;margin-top:4px;text-align:center}
 #menuBtn{position:absolute;top:14px;right:14px;width:48px;height:48px;border-radius:12px;background:rgba(244,239,228,.85);border:3px solid rgba(27,27,47,.55);color:#1b1b2f;font:800 22px system-ui,sans-serif;display:flex;align-items:center;justify-content:center;pointer-events:auto;touch-action:none}
 </style>
 </head>
@@ -23,8 +24,7 @@ canvas{display:block;background:#f4efe4;box-shadow:0 10px 40px rgba(0,0,0,.45);o
 <div id="touch">
   <div class="tb" data-k="left">◀</div>
   <div class="tb" data-k="right">▶</div>
-  <div class="tb" data-k="pen">펜</div>
-  <div class="tb" data-k="jump">▲</div>
+  <div class="tb" data-k="act">▲<small>톡 점프<br>꾹 선긋기</small></div>
   <div id="menuBtn" aria-label="메뉴로">≡</div>
 </div>
 <script src="src/level.js"></script>

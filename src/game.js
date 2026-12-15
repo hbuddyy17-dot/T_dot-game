@@ -7,7 +7,7 @@ const UI = '"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-
 
 // ---------- 튜닝 값 ----------
 const GRAV = 2000, JUMP_V = 650, RUN = 250, ACC_G = 2400, ACC_A = 1900, FRIC = 2800, MAX_FALL = 900;
-const COYOTE = 0.1, JBUF = 0.13, APEX_HANG = 0.55;
+const COYOTE = 0.1, JBUF = 0.13, APEX_HANG = 0.55, TAP = 0.12;   // TAP: 이보다 짧게 누르면 '톡'(그냥 점프)
 const PW = 20, PH = 22, PR = 11;            // 플레이어 판정 박스 / 반지름
 const MAX_SLOPE = 2.2;                       // 이보다 가파른 선분 위에는 설 수 없음
 const INK_MAX = 100, PEN_BASE = 10, INK_PER_PX = 0.1, INK_REGEN = 28, CAPTURE_INK = 30;
@@ -39,16 +39,17 @@ resize();
 
 // ---------- 입력 ----------
 // 실제 입력(realKeys)과 시범 영상용 입력(demoKeys)을 분리하고, 게임 로직은 keys/pressed를 통해 읽는다
-const realKeys = { left: false, right: false, jump: false, pen: false };
-const realPressed = { jump: false, pen: false, start: false, restart: false, menu: false, skip: false, replay: false };
+// 점프와 펜은 하나의 버튼(act)이다: 땅에서 톡 = 점프, 땅에서 꾹 = 선을 그으며 점프, 공중에서 누르기 = 선 긋기
+const realKeys = { left: false, right: false, act: false };
+const realPressed = { act: false, start: false, restart: false, menu: false, skip: false, replay: false };
 let keys = realKeys, pressed = realPressed;
 const KEYMAP = {
   ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
-  Space: 'jump', KeyZ: 'jump', ArrowUp: 'jump', KeyW: 'jump', KeyJ: 'jump',
-  KeyX: 'pen', KeyK: 'pen', ShiftLeft: 'pen', ShiftRight: 'pen',
+  Space: 'act', KeyZ: 'act', ArrowUp: 'act', KeyW: 'act', KeyJ: 'act',
+  KeyX: 'act', KeyK: 'act', ShiftLeft: 'act', ShiftRight: 'act',
 };
 function press(k) {
-  if (!realKeys[k] && (k === 'jump' || k === 'pen')) realPressed[k] = true;
+  if (!realKeys[k] && k === 'act') realPressed.act = true;
   realKeys[k] = true;
 }
 addEventListener('keydown', (e) => {
@@ -89,7 +90,7 @@ const CARDS = [
 const cardAt = (q) => CARDS.find((c) => q.x >= c.x && q.x <= c.x + c.w && q.y >= c.y && q.y <= c.y + c.h);
 // 기기별 조작 표기 (표지판, 안내문에 사용)
 function txt(str) {
-  const m = isTouch ? { MOVE: '◀▶', JUMP: '▲', PEN: '펜 버튼을' } : { MOVE: '←→', JUMP: 'Space', PEN: 'X를' };
+  const m = isTouch ? { MOVE: '◀▶', JUMP: '▲', PEN: '▲ 버튼을' } : { MOVE: '←→', JUMP: 'Space', PEN: 'Space를' };
   return str.replace(/\{MOVE\}/g, m.MOVE).replace(/\{JUMP\}/g, m.JUMP).replace(/\{PEN를\}/g, m.PEN);
 }
 let tap = null;
@@ -227,7 +228,7 @@ function newGame() {
 
 function spawnPlayer() {
   p = { x: respawn.x, y: respawn.y, vx: 0, vy: 0, onGround: true, gType: 'tile', face: 1,
-        coyote: 0, jbuf: 0, sx: 1, sy: 1, inv: 0 };
+        coyote: 0, sx: 1, sy: 1, inv: 0, justJumped: false };
   lines = []; stroke = null; loops = []; ink = INK_MAX;
 }
 
@@ -366,19 +367,21 @@ function updatePlayer(dt) {
     p.vx = Math.abs(p.vx) <= f ? 0 : p.vx - Math.sign(p.vx) * f;
   }
 
-  // 땅 위에서 펜을 누르면 펜을 내린 채 바로 뛰어오른다 (펜 점프: 버튼 하나로 긋기+점프)
-  const penJump = pressed.pen && p.onGround && !stroke && ink >= PEN_BASE;
-  if (pressed.jump || penJump) p.jbuf = JBUF; else p.jbuf -= dt;
+  // 점프: 땅(또는 코요테 타임)에서 버튼을 누르면 항상 같은 높이로 뛴다
+  p.justJumped = false;
   p.coyote = p.onGround ? COYOTE : p.coyote - dt;
-  if (p.jbuf > 0 && p.coyote > 0) {
-    p.vy = -JUMP_V; p.onGround = false; p.coyote = 0; p.jbuf = 0;
+  let doJump = pressed.act && p.coyote > 0 && !stroke;
+  // 착지 직전에 누른 경우(점프 버퍼): 공중에서 시작된 짧은 선을 취소하고 점프로 처리
+  if (!doJump && stroke && stroke.air && stroke.age < JBUF && p.onGround && stroke.len < 24) { cancelStroke(); doJump = true; }
+  if (doJump) {
+    p.takeoff = { x: p.x, y: p.y };
+    p.vy = -JUMP_V; p.onGround = false; p.coyote = 0; p.justJumped = true;
     p.sx = 0.75; p.sy = 1.3; SFX.jump(); puff(p.x, p.y, 3);
   }
-  if (!keys.jump && !keys.pen && p.vy < -JUMP_V * 0.42) p.vy = -JUMP_V * 0.42;
 
   if (!p.onGround) {
     let g = GRAV;
-    if (Math.abs(p.vy) < 90 && (keys.jump || keys.pen)) g *= APEX_HANG;
+    if (Math.abs(p.vy) < 90 && keys.act) g *= APEX_HANG;
     p.vy = Math.min(p.vy + g * dt, MAX_FALL);
   }
 
@@ -452,16 +455,29 @@ function makeLoop(P, caught) {
   shake = 0.15; SFX.capture();
   say(caught.length > 1 ? `${caught.length}마리 한꺼번에 포획!` : '포획!', 1.1);
 }
-function updatePen(wasGround) {
-  if (pressed.pen && !stroke) {
+function cancelStroke() { ink = Math.min(INK_MAX, ink + stroke.spent); stroke = null; }
+function updatePen() {
+  if (!stroke && keys.act && p.justJumped) {
+    // 땅에서 누름 → 점프와 함께 '대기 중' 선 시작. TAP보다 오래 누르고 있으면 선으로 확정, 톡 떼면 취소(그냥 점프)
     if (ink >= PEN_BASE) {
       ink -= PEN_BASE;
-      stroke = { pts: [{ x: p.x, y: p.y }], len: 0, startGrounded: wasGround || p.onGround, gold: 0 };
+      stroke = { pts: [{ ...p.takeoff }], len: 0, spent: PEN_BASE, startGrounded: true, gold: 0, age: 0, pending: true, air: false };
+    }
+  } else if (!stroke && pressed.act && !p.onGround) {
+    // 공중에서 누름 → 그 자리부터 선 긋기 (톡 누르면 발밑에 작은 발판)
+    if (ink >= PEN_BASE) {
+      ink -= PEN_BASE;
+      stroke = { pts: [{ x: p.x, y: p.y }], len: 0, spent: PEN_BASE, startGrounded: false, gold: 0, age: 0, pending: false, air: true };
       SFX.pen();
     } else { SFX.fizzle(); say('잉크가 부족해요', 0.9); }
   }
   if (!stroke) return;
-  if (!keys.pen) { releaseStroke(); return; }
+  stroke.age += DT;
+  if (!keys.act) {
+    if (stroke.pending) { cancelStroke(); return; }   // 톡: 선 없이 점프만
+    releaseStroke(); return;
+  }
+  if (stroke.pending && stroke.age >= TAP) { stroke.pending = false; SFX.pen(); }
 
   const P = stroke.pts, last = P[P.length - 1];
   const d = Math.hypot(p.x - last.x, p.y - last.y);
@@ -476,7 +492,7 @@ function updatePen(wasGround) {
       const caught = enemiesIn(poly);
       if (caught.length) { ink = Math.max(0, ink - d * INK_PER_PX); makeLoop(poly, caught); stroke = null; return; }
     }
-    P.push(np); stroke.len += d; ink -= d * INK_PER_PX;
+    P.push(np); stroke.len += d; ink -= d * INK_PER_PX; stroke.spent += d * INK_PER_PX;
     if (ink <= 0) { ink = 0; releaseStroke(); return; }
   }
   const cand = candidatePoly();
@@ -491,13 +507,13 @@ function releaseStroke() {
     if (caught.length) { makeLoop(cand, caught); return; }
   }
   if (Math.hypot(p.x - last.x, p.y - last.y) > 0.5) P.push({ x: p.x, y: p.y });
-  if (s.len < 10) { SFX.fizzle(); return; }
   if (!p.onGround && p.vy > -160) {
     // 공중에서 떼면 펜촉 받침이 생겨 그 자리에 선다
     const dir = Math.abs(p.vx) > 20 ? Math.sign(p.vx) : p.face;
     P.push({ x: p.x + dir * 16, y: p.y });
     p.vx = 0; land('line'); p.sx = 1.25; p.sy = 0.8; SFX.perch();
-  } else SFX.solid();
+  } else if (s.len < 10) { stroke = s; cancelStroke(); SFX.fizzle(); return; }
+  else SFX.solid();
   lines.push({ pts: P, life: LINE_LIFE });
   while (lines.length > MAX_LINES) dissolve(lines.shift());
 }
@@ -580,9 +596,9 @@ function updateCamera(dt) {
 // 시작 전에 게임 상태를 통째로 저장해 두고, 끝나면 그대로 되돌린다.
 const TX = (t) => t * T + T / 2;
 let tut = null, demoMode = false, demo = null, snap = null, tutorialsOn = true, bannerBox = null;
-const demoKeys = { left: false, right: false, jump: false, pen: false };
-const demoPressed = { jump: false, pen: false, start: false, restart: false, menu: false, skip: false, replay: false };
-function dk(k, v) { if (v && !demoKeys[k] && (k === 'jump' || k === 'pen')) demoPressed[k] = true; demoKeys[k] = v; }
+const demoKeys = { left: false, right: false, act: false };
+const demoPressed = { act: false, start: false, restart: false, menu: false, skip: false, replay: false };
+function dk(k, v) { if (v && !demoKeys[k] && k === 'act') demoPressed.act = true; demoKeys[k] = v; }
 const apex = () => !p.onGround && p.vy > -40;
 const onTile = () => p.onGround && p.gType === 'tile';
 function placeP(x, y) { Object.assign(p, { x, y, vx: 0, vy: 0, onGround: true, gType: 'tile', face: 1, inv: 0, sx: 1, sy: 1 }); stroke = null; }
@@ -590,34 +606,36 @@ function noEnemies() { for (const e of enemies) e.alive = false; }
 const markY0 = () => { demo.y0 = p.y; };
 const fallingBack = () => p.vy > 0 && p.y >= demo.y0 - 4;
 
+const TAP_S = 0.06;   // 시범에서 '톡' 누르는 시간
 const ZONES = [
   {
     id: 'wall', title: '벽 오르기: 공중에 서기',
-    body: ['펜을 꾹 누르면 펜을 내린 채 뛰어올라요.', '가장 높은 곳에서 떼면, 그은 선 위에 그대로 서요.', '그 위에서 한 번 더 뛰면 높은 벽도 넘을 수 있어요.'],
-    hint: '펜 꾹 → 꼭대기에서 떼기 → 점프로 벽 위에!',
+    body: ['{PEN를} 꾹 누르고 있으면, 뛰어오르며 지나온 길이 선이 돼요.', '꼭대기에서 떼면 그 선 위에 그대로 서요.', '선 위에서 톡 누르면 점프! 벽을 넘어요.'],
+    hint: '꾹 → 꼭대기에서 떼기 → 톡 눌러 점프',
     trigger: () => p.x > TX(18), endX: TX(41),
     setup: () => { noEnemies(); placeP(TX(22), 512); },
     steps: [
       { k: {}, min: 0.6, say: '벽이 높아서 그냥은 못 올라가요' },
-      { k: { pen: 1 }, min: 0.1, until: apex, say: '펜 꾹! 펜을 내린 채 뛰어올라요' },
+      { k: { act: 1 }, min: 0.1, until: apex, say: '꾹! 선을 그으며 뛰어올라요' },
       { k: {}, min: 0.8, say: '꼭대기에서 떼기! 선 위에 섰어요' },
-      { k: { right: 1, jump: 1 }, min: 0.1, until: onTile, max: 2, say: '선을 밟고 점프해서 벽 위로!' },
+      { k: { right: 1, act: 1 }, max: TAP_S, say: '톡! 점프해서 벽 위로' },
+      { k: { right: 1 }, until: onTile, max: 2, say: '톡! 점프해서 벽 위로' },
       { k: { right: 1 }, min: 0.3, say: '성공!' },
     ],
     done: () => onTile() && p.y <= 352 && p.x > 25 * T,
   },
   {
     id: 'pit', title: '구덩이 건너기: 디딤돌 만들기',
-    body: ['구덩이 끝에서 펜 점프!', '떨어지는 중에 떼면, 그 높이에 디딤돌이 생겨요.', '디딤돌 위에서 또 펜 점프 → 떨어지다가 떼기를 반복해요.'],
-    hint: '펜 꾹 → 떨어지다가 떼기 → 또 펜 꾹!',
+    body: ['구덩이 끝에서 꾹 눌러 뛰어요.', '떨어지는 중에 떼면, 그 높이에 디딤돌이 생겨요.', '디딤돌 위에서 또 꾹 → 떨어지다가 떼기를 반복해요.'],
+    hint: '꾹 → 떨어지다가 떼기 → 또 꾹!',
     trigger: () => p.x > TX(37) && p.y <= 353, endX: TX(57),
     setup: () => { noEnemies(); placeP(TX(39), 352); },
     steps: [
       { k: {}, min: 0.5, say: '구덩이가 너무 넓어요' },
       { k: { right: 1 }, until: () => p.x > TX(40) + 4, max: 1, say: '구덩이 끝까지 달려가서…' },
-      { k: { right: 1, pen: 1 }, min: 0.15, start: markY0, until: fallingBack, max: 1.5, say: '펜 꾹! 뛰어올랐다가…' },
+      { k: { right: 1, act: 1 }, min: 0.15, start: markY0, until: fallingBack, max: 1.5, say: '꾹! 뛰어올랐다가…' },
       { k: {}, min: 0.8, say: '떨어지다가 떼기! 디딤돌 위에 섰어요' },
-      { k: { right: 1, pen: 1 }, min: 0.15, start: markY0, until: () => fallingBack() || onTile(), max: 1.5, say: '디딤돌에서 한 번 더 펜 꾹!' },
+      { k: { right: 1, act: 1 }, min: 0.15, start: markY0, until: () => fallingBack() || onTile(), max: 1.5, say: '디딤돌에서 한 번 더 꾹!' },
       { k: { right: 1 }, until: onTile, max: 2, say: '떼고 건너편에 착지!' },
       { k: { right: 1 }, min: 0.3, say: '성공!' },
     ],
@@ -625,8 +643,8 @@ const ZONES = [
   },
   {
     id: 'capture', title: '적 가두기: 밟지 말고 감싸기',
-    body: ['이 게임에선 적을 밟아도 소용없어요.', '적 앞에서 펜 점프로 뛰어넘어 착지하면, 선과 땅이 적을 감싸요.', '선이 금색으로 바뀌었을 때 떼면 포획!'],
-    hint: '적 앞에서 펜 꾹 → 넘어서 착지 → 금색이면 떼기',
+    body: ['이 게임에선 적을 밟아도 소용없어요.', '적 앞에서 꾹 눌러 뛰어넘고 착지하면, 선과 땅이 적을 감싸요.', '선이 금색으로 바뀌었을 때 떼면 포획!'],
+    hint: '적 앞에서 꾹 → 넘어서 착지 → 금색이면 떼기',
     trigger: () => p.x > TX(54), endX: TX(72),
     setup: () => {
       const w = enemies[0];
@@ -637,25 +655,30 @@ const ZONES = [
     steps: [
       { k: {}, min: 0.6, say: '적이 다가와요' },
       { k: { right: 1 }, until: () => enemies[0].x - p.x < 80, max: 3, say: '적에게 다가가서…' },
-      { k: { right: 1, pen: 1 }, min: 0.2, until: () => p.onGround, max: 2, say: '펜 꾹! 적을 뛰어넘어요' },
-      { k: { pen: 1 }, min: 0.35, say: '착지! 선이 금색이 됐죠?' },
+      { k: { right: 1, act: 1 }, min: 0.2, until: () => p.onGround, max: 2, say: '꾹! 적을 뛰어넘어요' },
+      { k: { act: 1 }, min: 0.35, say: '착지! 선이 금색이 됐죠?' },
       { k: {}, min: 1.0, say: '떼면 포획!' },
     ],
     done: () => !enemies[0].alive,
   },
   {
-    id: 'climb', title: '높은 벽: 디딤돌 쌓기',
-    body: ['그은 선 위에서도 펜 점프를 할 수 있어요.', '펜 꾹 → 꼭대기에서 떼기를 두 번 하면', '계단처럼 한 층씩 올라가요.'],
-    hint: '펜 꾹 → 떼기 → 또 펜 꾹 → 떼기 → 점프!',
+    id: 'climb', title: '높은 벽: 톡 톡, 두 번 누르기',
+    body: ['톡 눌러 점프하고, 공중에서 한 번 더 톡!', '그 자리에 작은 발판이 생겨서 바로 설 수 있어요.', '두 번 반복하면 계단처럼 올라가요.'],
+    hint: '톡(점프) → 꼭대기에서 또 톡(발판) → 반복',
     trigger: () => p.x > TX(99) && p.y <= 353, endX: TX(112),
     setup: () => { noEnemies(); placeP(TX(102), 352); },
     steps: [
       { k: {}, min: 0.6, say: '이번엔 벽이 훨씬 높아요' },
-      { k: { pen: 1 }, min: 0.1, until: apex, say: '펜 꾹!' },
-      { k: {}, min: 0.6, say: '꼭대기에서 떼기 → 1층' },
-      { k: { pen: 1 }, min: 0.1, until: apex, say: '선 위에서 또 펜 꾹!' },
-      { k: {}, min: 0.6, say: '떼기 → 2층' },
-      { k: { right: 1, jump: 1 }, min: 0.1, until: onTile, max: 2, say: '점프로 벽 위에!' },
+      { k: { act: 1 }, max: TAP_S, say: '톡! 점프하고' },
+      { k: {}, until: apex, max: 1, say: '톡! 점프하고' },
+      { k: { act: 1 }, max: TAP_S, say: '꼭대기에서 또 톡 → 발판!' },
+      { k: {}, min: 0.5, say: '꼭대기에서 또 톡 → 발판!' },
+      { k: { act: 1 }, max: TAP_S, say: '한 번 더: 톡!' },
+      { k: {}, until: apex, max: 1, say: '한 번 더: 톡!' },
+      { k: { act: 1 }, max: TAP_S, say: '또 톡 → 2층 발판!' },
+      { k: {}, min: 0.5, say: '또 톡 → 2층 발판!' },
+      { k: { right: 1, act: 1 }, max: TAP_S, say: '톡! 벽 위로' },
+      { k: { right: 1 }, until: onTile, max: 2, say: '톡! 벽 위로' },
       { k: { right: 1 }, min: 0.3, say: '성공!' },
     ],
     done: () => onTile() && p.y <= 129,
@@ -693,7 +716,7 @@ function demoTick(dt) {
   if (!demo.started) {
     demo.started = true; demo.st = 0;
     if (s.start) s.start();
-    for (const k of ['left', 'right', 'jump', 'pen']) dk(k, !!s.k[k]);
+    for (const k of ['left', 'right', 'act']) dk(k, !!s.k[k]);
   }
   demo.st += dt;
   if ((demo.st >= (s.min || 0) && (!s.until || s.until())) || demo.st >= (s.max || 4)) { demo.i++; demo.started = false; }
@@ -722,9 +745,8 @@ function checkTutorials() {
   }
 }
 function simulate(dt) {
-  const wasGround = p.onGround;
   updatePlayer(dt);
-  updatePen(wasGround);
+  updatePen();
   updateEnemies(dt);
   updateWorld(dt);
   updateParts(dt);
@@ -901,7 +923,7 @@ function drawLines() {
     ctx.fillStyle = `rgba(224,165,38,${0.35 * k})`; ctx.fill();
     ctx.strokeStyle = `rgba(224,165,38,${k})`; ctx.lineWidth = 5 + (1 - k) * 8; ctx.stroke();
   }
-  if (stroke) {
+  if (stroke && !stroke.pending) {
     const P = stroke.pts.concat([{ x: p.x, y: p.y }]);
     const gold = stroke.gold > 0;
     if (gold) {
@@ -958,7 +980,7 @@ function drawEnemies() {
 function drawPlayer() {
   if (!demoMode && p.inv > 0 && Math.floor(p.inv * 20) % 2 === 0) return;
   ctx.save(); ctx.translate(p.x, p.y); ctx.scale(p.sx, p.sy);
-  if (stroke) { // 펜촉
+  if (stroke && !stroke.pending) { // 펜촉
     ctx.fillStyle = COL.blue; ctx.beginPath(); ctx.moveTo(-4, -2); ctx.lineTo(4, -2); ctx.lineTo(0, 5); ctx.closePath(); ctx.fill();
   }
   ctx.fillStyle = COL.ink; ctx.beginPath(); ctx.arc(0, -PR, PR, 0, TAU); ctx.fill();
@@ -1004,7 +1026,7 @@ function drawHUD() {
   ctx.textAlign = 'right'; ctx.fillText(fmtTime(stats.time), 374, 58);
   if (!isTouch) {
     ctx.textAlign = 'right'; ctx.font = `600 13px ${UI}`; ctx.fillStyle = 'rgba(27,27,47,0.65)';
-    ctx.fillText('←→ 이동 · Space 점프 · X 꾹 = 펜 점프 · R 다시 · Esc 메뉴', VW - 16, 26);
+    ctx.fillText('←→ 이동 · Space 톡 = 점프, 꾹 = 선 긋기 · R 다시 · Esc 메뉴', VW - 16, 26);
   }
   if (toast) {
     ctx.globalAlpha = clamp(toast.t * 3, 0, 1);
@@ -1081,8 +1103,8 @@ function drawTitle() {
 
   ctx.textAlign = 'center'; ctx.font = `600 15px ${UI}`; ctx.fillStyle = 'rgba(27,27,47,0.75)';
   ctx.fillText(sel === 'mobile'
-    ? '◀▶ 이동  ·  ▲ 점프  ·  펜 버튼 꾹 = 펜을 내린 채 점프'
-    : '←→ 이동  ·  Space 점프  ·  X 꾹 = 펜을 내린 채 점프', VW / 2, 458);
+    ? '◀▶ 이동  ·  ▲ 톡 = 점프  ·  ▲ 꾹 = 선을 그으며 점프'
+    : '←→ 이동  ·  Space 톡 = 점프  ·  Space 꾹 = 선을 그으며 점프', VW / 2, 458);
   if (Math.floor(time * 2) % 2 === 0) {
     ctx.font = `800 20px ${UI}`; ctx.fillStyle = COL.red;
     ctx.fillText(detected === 'mobile' ? '원하는 카드를 눌러 시작' : '←→로 고르고 Enter  ·  카드를 클릭해도 시작돼요', VW / 2, 496);
@@ -1090,14 +1112,14 @@ function drawTitle() {
 }
 function drawInputs(y) {
   const items = isTouch
-    ? [['left', '◀', 52], ['right', '▶', 52], ['pen', '펜', 52], ['jump', '▲', 52]]
-    : [['left', '←', 48], ['right', '→', 48], ['jump', 'Space', 96], ['pen', 'X', 48]];
+    ? [['left', '◀', 52], ['right', '▶', 52], ['act', '▲', 64]]
+    : [['left', '←', 48], ['right', '→', 48], ['act', 'Space', 120]];
   const gap = 12, total = items.reduce((a, it) => a + it[2], 0) + gap * (items.length - 1);
   let x = VW / 2 - total / 2;
   ctx.fillStyle = 'rgba(244,239,228,0.92)'; ctx.strokeStyle = COL.ink; ctx.lineWidth = 2.5;
   ctx.beginPath(); ctx.roundRect(x - 18, y - 36, total + 36, 92, 14); ctx.fill(); ctx.stroke();
   for (const [k, label, w] of items) {
-    const on = demoKeys[k], h = isTouch ? 52 : 44, sc = on ? 0.92 : 1;
+    const on = demoKeys[k], h = isTouch ? w : 44, sc = on ? 0.92 : 1;
     ctx.save(); ctx.translate(x + w / 2, y); ctx.scale(sc, sc);
     ctx.fillStyle = on ? COL.blue : '#fff'; ctx.strokeStyle = COL.ink; ctx.lineWidth = 2.5;
     ctx.beginPath();
@@ -1107,7 +1129,7 @@ function drawInputs(y) {
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, 0, 1);
     ctx.restore();
     ctx.fillStyle = on ? COL.blue : 'rgba(27,27,47,0.6)'; ctx.font = `700 13px ${UI}`; ctx.textAlign = 'center';
-    ctx.fillText(k === 'pen' && on ? '꾹!' : { left: '왼쪽', right: '오른쪽', jump: '점프', pen: '펜' }[k], x + w / 2, y + 40);
+    ctx.fillText(k === 'act' ? (on ? '누르는 중' : '점프 · 선') : { left: '왼쪽', right: '오른쪽' }[k], x + w / 2, y + (isTouch && k === 'act' ? 46 : 40));
     x += w + gap;
   }
 }
@@ -1122,7 +1144,7 @@ function drawIntro() {
   ctx.fillText('새로운 구간', VW / 2, y + 30);
   ctx.fillStyle = COL.ink; ctx.font = `800 30px ${UI}`; ctx.fillText(z.title, VW / 2, y + 66);
   ctx.font = `600 17px ${UI}`;
-  z.body.forEach((l, i) => ctx.fillText(l, VW / 2, y + 112 + i * 28));
+  z.body.forEach((l, i) => ctx.fillText(txt(l), VW / 2, y + 112 + i * 28));
   const k = Math.min(1, tut.t / INTRO_TIME);
   ctx.fillStyle = 'rgba(27,27,47,0.15)'; ctx.fillRect(x + 40, y + h - 40, w - 80, 8);
   ctx.fillStyle = COL.blue; ctx.fillRect(x + 40, y + h - 40, (w - 80) * k, 8);
