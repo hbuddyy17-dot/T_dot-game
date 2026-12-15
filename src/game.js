@@ -38,16 +38,18 @@ addEventListener('resize', resize);
 resize();
 
 // ---------- 입력 ----------
-const keys = { left: false, right: false, jump: false, pen: false };
-const pressed = { jump: false, pen: false, start: false, restart: false, menu: false };
+// 실제 입력(realKeys)과 시범 영상용 입력(demoKeys)을 분리하고, 게임 로직은 keys/pressed를 통해 읽는다
+const realKeys = { left: false, right: false, jump: false, pen: false };
+const realPressed = { jump: false, pen: false, start: false, restart: false, menu: false, skip: false, replay: false };
+let keys = realKeys, pressed = realPressed;
 const KEYMAP = {
   ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
   Space: 'jump', KeyZ: 'jump', ArrowUp: 'jump', KeyW: 'jump', KeyJ: 'jump',
   KeyX: 'pen', KeyK: 'pen', ShiftLeft: 'pen', ShiftRight: 'pen',
 };
 function press(k) {
-  if (!keys[k] && (k === 'jump' || k === 'pen')) pressed[k] = true;
-  keys[k] = true;
+  if (!realKeys[k] && (k === 'jump' || k === 'pen')) realPressed[k] = true;
+  realKeys[k] = true;
 }
 addEventListener('keydown', (e) => {
   audioInit();
@@ -55,17 +57,19 @@ addEventListener('keydown', (e) => {
     if (e.code === 'ArrowLeft' || e.code === 'KeyA') sel = 'pc';
     if (e.code === 'ArrowRight' || e.code === 'KeyD') sel = 'mobile';
   }
-  if (e.code === 'Escape') pressed.menu = true;
+  if (e.code === 'Escape') realPressed.menu = true;
+  if (e.code === 'Enter') realPressed.skip = true;
+  if (e.code === 'KeyH') realPressed.replay = true;
   const k = KEYMAP[e.code];
   if (k) { press(k); e.preventDefault(); }
-  if (e.code === 'Enter' || e.code === 'Space') pressed.start = true;
-  if (e.code === 'KeyR') pressed.restart = true;
+  if (e.code === 'Enter' || e.code === 'Space') realPressed.start = true;
+  if (e.code === 'KeyR') realPressed.restart = true;
 });
 addEventListener('keyup', (e) => {
   const k = KEYMAP[e.code];
-  if (k) { keys[k] = false; e.preventDefault(); }
+  if (k) { realKeys[k] = false; e.preventDefault(); }
 });
-addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+addEventListener('blur', () => { for (const k in realKeys) realKeys[k] = false; });
 
 // ---------- 기기 선택 (PC / 모바일) ----------
 const touchEl = document.getElementById('touch');
@@ -93,11 +97,11 @@ function toCanvas(e) {
   const r = cvs.getBoundingClientRect();
   return { x: ((e.clientX - r.left) * VW) / r.width, y: ((e.clientY - r.top) * VH) / r.height };
 }
-document.getElementById('menuBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); pressed.menu = true; });
+document.getElementById('menuBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); realPressed.menu = true; });
 touchEl.querySelectorAll('.tb').forEach((b) => {
   const k = b.dataset.k;
   const down = (e) => { e.preventDefault(); audioInit(); press(k); b.classList.add('act'); };
-  const up = (e) => { e.preventDefault(); keys[k] = false; b.classList.remove('act'); };
+  const up = (e) => { e.preventDefault(); realKeys[k] = false; b.classList.remove('act'); };
   b.addEventListener('pointerdown', down);
   b.addEventListener('pointerup', up);
   b.addEventListener('pointercancel', up);
@@ -216,6 +220,7 @@ function newGame() {
   respawn = { ...L.start };
   stats = { dots: 0, total: dots.length, caps: 0, enemies: enemies.length, deaths: 0, time: 0 };
   hp = 3; parts = []; toast = null;
+  tut = { seen: new Set(), active: null, cur: null, t: 0 };
   spawnPlayer();
   cam = { x: clamp(p.x - VW * 0.42, 0, LW * T - VW), y: clamp(p.y - VH * 0.6, 0, LH * T - VH) };
 }
@@ -555,7 +560,7 @@ function updateWorld(dt) {
   lines = lines.filter((ln) => ln.life > 0);
   for (const lp of loops) lp.t += dt;
   loops = loops.filter((lp) => lp.t < 0.7);
-  if (Math.hypot(p.x - goal.x, p.y - PR - (goal.y - 40)) < 40) {
+  if (!demoMode && Math.hypot(p.x - goal.x, p.y - PR - (goal.y - 40)) < 40) {
     state = 'clear'; stateT = 0; SFX.win(); burst(goal.x, goal.y - 40, COL.gold, 40, 360);
   }
   if (toast) { toast.t -= dt; if (toast.t <= 0) toast = null; }
@@ -570,6 +575,162 @@ function updateCamera(dt) {
   cam.y = clamp(cam.y, 0, LH * T - VH);
 }
 
+// ---------- 튜토리얼: 구간에 도착 → 설명 → 시범 → 따라 하기 ----------
+// 시범은 녹화가 아니라 실제 게임 물리를 스크립트 입력으로 돌린 것이다.
+// 시작 전에 게임 상태를 통째로 저장해 두고, 끝나면 그대로 되돌린다.
+const TX = (t) => t * T + T / 2;
+let tut = null, demoMode = false, demo = null, snap = null, tutorialsOn = true, bannerBox = null;
+const demoKeys = { left: false, right: false, jump: false, pen: false };
+const demoPressed = { jump: false, pen: false, start: false, restart: false, menu: false, skip: false, replay: false };
+function dk(k, v) { if (v && !demoKeys[k] && (k === 'jump' || k === 'pen')) demoPressed[k] = true; demoKeys[k] = v; }
+const apex = () => !p.onGround && p.vy > -40;
+const onTile = () => p.onGround && p.gType === 'tile';
+function placeP(x, y) { Object.assign(p, { x, y, vx: 0, vy: 0, onGround: true, gType: 'tile', face: 1, inv: 0, sx: 1, sy: 1 }); stroke = null; }
+function noEnemies() { for (const e of enemies) e.alive = false; }
+const markY0 = () => { demo.y0 = p.y; };
+const fallingBack = () => p.vy > 0 && p.y >= demo.y0 - 4;
+
+const ZONES = [
+  {
+    id: 'wall', title: '벽 오르기: 공중에 서기',
+    body: ['펜을 꾹 누르면 펜을 내린 채 뛰어올라요.', '가장 높은 곳에서 떼면, 그은 선 위에 그대로 서요.', '그 위에서 한 번 더 뛰면 높은 벽도 넘을 수 있어요.'],
+    hint: '펜 꾹 → 꼭대기에서 떼기 → 점프로 벽 위에!',
+    trigger: () => p.x > TX(18), endX: TX(41),
+    setup: () => { noEnemies(); placeP(TX(22), 512); },
+    steps: [
+      { k: {}, min: 0.6, say: '벽이 높아서 그냥은 못 올라가요' },
+      { k: { pen: 1 }, min: 0.1, until: apex, say: '펜 꾹! 펜을 내린 채 뛰어올라요' },
+      { k: {}, min: 0.8, say: '꼭대기에서 떼기! 선 위에 섰어요' },
+      { k: { right: 1, jump: 1 }, min: 0.1, until: onTile, max: 2, say: '선을 밟고 점프해서 벽 위로!' },
+      { k: { right: 1 }, min: 0.3, say: '성공!' },
+    ],
+    done: () => onTile() && p.y <= 352 && p.x > 25 * T,
+  },
+  {
+    id: 'pit', title: '구덩이 건너기: 디딤돌 만들기',
+    body: ['구덩이 끝에서 펜 점프!', '떨어지는 중에 떼면, 그 높이에 디딤돌이 생겨요.', '디딤돌 위에서 또 펜 점프 → 떨어지다가 떼기를 반복해요.'],
+    hint: '펜 꾹 → 떨어지다가 떼기 → 또 펜 꾹!',
+    trigger: () => p.x > TX(37) && p.y <= 353, endX: TX(57),
+    setup: () => { noEnemies(); placeP(TX(39), 352); },
+    steps: [
+      { k: {}, min: 0.5, say: '구덩이가 너무 넓어요' },
+      { k: { right: 1 }, until: () => p.x > TX(40) + 4, max: 1, say: '구덩이 끝까지 달려가서…' },
+      { k: { right: 1, pen: 1 }, min: 0.15, start: markY0, until: fallingBack, max: 1.5, say: '펜 꾹! 뛰어올랐다가…' },
+      { k: {}, min: 0.8, say: '떨어지다가 떼기! 디딤돌 위에 섰어요' },
+      { k: { right: 1, pen: 1 }, min: 0.15, start: markY0, until: () => fallingBack() || onTile(), max: 1.5, say: '디딤돌에서 한 번 더 펜 꾹!' },
+      { k: { right: 1 }, until: onTile, max: 2, say: '떼고 건너편에 착지!' },
+      { k: { right: 1 }, min: 0.3, say: '성공!' },
+    ],
+    done: () => p.x > 50 * T && onTile(),
+  },
+  {
+    id: 'capture', title: '적 가두기: 밟지 말고 감싸기',
+    body: ['이 게임에선 적을 밟아도 소용없어요.', '적 앞에서 펜 점프로 뛰어넘어 착지하면, 선과 땅이 적을 감싸요.', '선이 금색으로 바뀌었을 때 떼면 포획!'],
+    hint: '적 앞에서 펜 꾹 → 넘어서 착지 → 금색이면 떼기',
+    trigger: () => p.x > TX(54), endX: TX(72),
+    setup: () => {
+      const w = enemies[0];
+      for (const e of enemies) if (e !== w) e.alive = false;
+      Object.assign(w, { alive: true, x: TX(64), y: 352, vx: -55, vy: 0, flipCD: 0, onGround: true });
+      placeP(TX(57), 352);
+    },
+    steps: [
+      { k: {}, min: 0.6, say: '적이 다가와요' },
+      { k: { right: 1 }, until: () => enemies[0].x - p.x < 80, max: 3, say: '적에게 다가가서…' },
+      { k: { right: 1, pen: 1 }, min: 0.2, until: () => p.onGround, max: 2, say: '펜 꾹! 적을 뛰어넘어요' },
+      { k: { pen: 1 }, min: 0.35, say: '착지! 선이 금색이 됐죠?' },
+      { k: {}, min: 1.0, say: '떼면 포획!' },
+    ],
+    done: () => !enemies[0].alive,
+  },
+  {
+    id: 'climb', title: '높은 벽: 디딤돌 쌓기',
+    body: ['그은 선 위에서도 펜 점프를 할 수 있어요.', '펜 꾹 → 꼭대기에서 떼기를 두 번 하면', '계단처럼 한 층씩 올라가요.'],
+    hint: '펜 꾹 → 떼기 → 또 펜 꾹 → 떼기 → 점프!',
+    trigger: () => p.x > TX(99) && p.y <= 353, endX: TX(112),
+    setup: () => { noEnemies(); placeP(TX(102), 352); },
+    steps: [
+      { k: {}, min: 0.6, say: '이번엔 벽이 훨씬 높아요' },
+      { k: { pen: 1 }, min: 0.1, until: apex, say: '펜 꾹!' },
+      { k: {}, min: 0.6, say: '꼭대기에서 떼기 → 1층' },
+      { k: { pen: 1 }, min: 0.1, until: apex, say: '선 위에서 또 펜 꾹!' },
+      { k: {}, min: 0.6, say: '떼기 → 2층' },
+      { k: { right: 1, jump: 1 }, min: 0.1, until: onTile, max: 2, say: '점프로 벽 위에!' },
+      { k: { right: 1 }, min: 0.3, say: '성공!' },
+    ],
+    done: () => onTile() && p.y <= 129,
+  },
+];
+const INTRO_TIME = 3.4;
+
+function startIntro(z) { tut.cur = z; tut.t = 0; state = 'intro'; }
+function startDemo(z) {
+  snap = structuredClone({ p, lines, stroke, loops, enemies, dots, checkpoints, respawn, ink, hp, stats, cam, toast });
+  demoMode = true;
+  demo = { z, i: 0, st: 0, started: false, end: 0, y0: 0, ok: false };
+  parts = []; lines = []; loops = []; ink = INK_MAX; toast = null;
+  for (const k in demoKeys) demoKeys[k] = false;
+  z.setup();
+  cam.x = clamp(p.x - VW * 0.42 + 30, 0, LW * T - VW);
+  cam.y = clamp(p.y - VH * 0.6, 0, LH * T - VH);
+  state = 'demo';
+}
+function endDemo() {
+  const z = demo.z;
+  z.ok = demo.ok;
+  ({ p, lines, stroke, loops, enemies, dots, checkpoints, respawn, ink, hp, stats, cam, toast } = snap);
+  snap = null; demo = null; demoMode = false; parts = [];
+  tut.active = z; state = 'play';
+  say('이제 직접 해보세요!', 1.8);
+}
+function demoTick(dt) {
+  const steps = demo.z.steps, s = steps[demo.i];
+  if (!s) {
+    if (demo.end === 0) { demo.ok = demo.z.done(); for (const k in demoKeys) dk(k, false); }
+    demo.end += dt;
+    return demo.end > 0.7;
+  }
+  if (!demo.started) {
+    demo.started = true; demo.st = 0;
+    if (s.start) s.start();
+    for (const k of ['left', 'right', 'jump', 'pen']) dk(k, !!s.k[k]);
+  }
+  demo.st += dt;
+  if ((demo.st >= (s.min || 0) && (!s.until || s.until())) || demo.st >= (s.max || 4)) { demo.i++; demo.started = false; }
+  return false;
+}
+function demoCaption() {
+  const steps = demo.z.steps;
+  return steps[Math.min(demo.i, steps.length - 1)].say;
+}
+function checkTutorials() {
+  if (!tutorialsOn) return;
+  const a = tut.active;
+  if (a) {
+    if (a.done()) { tut.active = null; say('잘했어요!', 1.4); SFX.check(); return; }
+    if (p.x > a.endX) tut.active = null;
+    if (realPressed.replay || (tap && bannerBox && tap.x >= bannerBox.x && tap.x <= bannerBox.x + bannerBox.w && tap.y >= bannerBox.y && tap.y <= bannerBox.y + bannerBox.h)) {
+      startDemo(a); return;
+    }
+  }
+  for (const z of ZONES) {
+    if (!tut.seen.has(z.id) && z.trigger()) {
+      tut.seen.add(z.id); tut.active = null;
+      if (z.done()) continue;   // 이미 해낸 구간이면 건너뜀
+      startIntro(z); return;
+    }
+  }
+}
+function simulate(dt) {
+  const wasGround = p.onGround;
+  updatePlayer(dt);
+  updatePen(wasGround);
+  updateEnemies(dt);
+  updateWorld(dt);
+  updateParts(dt);
+  updateCamera(dt);
+}
+
 // ---------- 메인 업데이트 ----------
 function update(dt) {
   time += dt;
@@ -580,18 +741,27 @@ function update(dt) {
     else if (pressed.start) pick = sel;
     if (pick) { setDevice(pick); newGame(); state = 'play'; cvs.style.cursor = ''; }
   } else if (pressed.menu) {
+    if (demo) endDemo();
     state = 'title'; stroke = null; sel = device;
+  } else if (state === 'intro') {
+    tut.t += dt;
+    if (tut.t > INTRO_TIME || realPressed.skip || tap) startDemo(tut.cur);
+  } else if (state === 'demo') {
+    if (realPressed.skip || tap) endDemo();
+    else {
+      keys = demoKeys; pressed = demoPressed;
+      const finished = demoTick(dt);
+      if (!finished) simulate(dt);
+      for (const k in demoPressed) demoPressed[k] = false;
+      keys = realKeys; pressed = realPressed;
+      if (finished || p.y > LH * T + 80) endDemo();
+    }
   } else if (state === 'play') {
     stats.time += dt;
     if (pressed.restart) { spawnPlayer(); say('다시!', 0.8); }
-    const wasGround = p.onGround;
-    updatePlayer(dt);
-    updatePen(wasGround);
-    updateEnemies(dt);
-    updateWorld(dt);
+    simulate(dt);
     if (p.y > LH * T + 80 && state === 'play') { hp--; die('떨어졌다!'); }
-    updateParts(dt);
-    updateCamera(dt);
+    if (state === 'play') checkTutorials();
   } else if (state === 'dead') {
     stateT += dt;
     updateParts(dt);
@@ -607,7 +777,7 @@ function update(dt) {
   }
   for (const k in pressed) pressed[k] = false;
   tap = null;
-  touchEl.classList.toggle('on', isTouch && state !== 'title');
+  touchEl.classList.toggle('on', isTouch && (state === 'play' || state === 'dead' || state === 'clear'));
 }
 
 // ---------- 그리기 ----------
@@ -786,7 +956,7 @@ function drawEnemies() {
   }
 }
 function drawPlayer() {
-  if (p.inv > 0 && Math.floor(p.inv * 20) % 2 === 0) return;
+  if (!demoMode && p.inv > 0 && Math.floor(p.inv * 20) % 2 === 0) return;
   ctx.save(); ctx.translate(p.x, p.y); ctx.scale(p.sx, p.sy);
   if (stroke) { // 펜촉
     ctx.fillStyle = COL.blue; ctx.beginPath(); ctx.moveTo(-4, -2); ctx.lineTo(4, -2); ctx.lineTo(0, 5); ctx.closePath(); ctx.fill();
@@ -839,8 +1009,12 @@ function drawHUD() {
   if (toast) {
     ctx.globalAlpha = clamp(toast.t * 3, 0, 1);
     ctx.font = `800 26px ${UI}`; ctx.textAlign = 'center';
-    ctx.lineWidth = 6; ctx.strokeStyle = COL.paper; ctx.strokeText(toast.text, VW / 2, 110);
-    ctx.fillStyle = COL.ink; ctx.fillText(toast.text, VW / 2, 110);
+    const ty = tut && tut.active && state === 'play' ? 156 : 110;
+    const tw = ctx.measureText(toast.text).width + 40;
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = COL.ink; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.roundRect(VW / 2 - tw / 2, ty - 24, tw, 44, 22); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = COL.ink; ctx.textBaseline = 'middle'; ctx.fillText(toast.text, VW / 2, ty);
+    ctx.textBaseline = 'alphabetic';
     ctx.globalAlpha = 1;
   }
 }
@@ -914,6 +1088,79 @@ function drawTitle() {
     ctx.fillText(detected === 'mobile' ? '원하는 카드를 눌러 시작' : '←→로 고르고 Enter  ·  카드를 클릭해도 시작돼요', VW / 2, 496);
   }
 }
+function drawInputs(y) {
+  const items = isTouch
+    ? [['left', '◀', 52], ['right', '▶', 52], ['pen', '펜', 52], ['jump', '▲', 52]]
+    : [['left', '←', 48], ['right', '→', 48], ['jump', 'Space', 96], ['pen', 'X', 48]];
+  const gap = 12, total = items.reduce((a, it) => a + it[2], 0) + gap * (items.length - 1);
+  let x = VW / 2 - total / 2;
+  ctx.fillStyle = 'rgba(244,239,228,0.92)'; ctx.strokeStyle = COL.ink; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.roundRect(x - 18, y - 36, total + 36, 92, 14); ctx.fill(); ctx.stroke();
+  for (const [k, label, w] of items) {
+    const on = demoKeys[k], h = isTouch ? 52 : 44, sc = on ? 0.92 : 1;
+    ctx.save(); ctx.translate(x + w / 2, y); ctx.scale(sc, sc);
+    ctx.fillStyle = on ? COL.blue : '#fff'; ctx.strokeStyle = COL.ink; ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    if (isTouch) ctx.arc(0, 0, h / 2, 0, TAU); else ctx.roundRect(-w / 2, -h / 2, w, h, 8);
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = on ? '#fff' : COL.ink; ctx.font = `800 ${label.length > 2 ? 16 : 20}px ${UI}`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, 0, 1);
+    ctx.restore();
+    ctx.fillStyle = on ? COL.blue : 'rgba(27,27,47,0.6)'; ctx.font = `700 13px ${UI}`; ctx.textAlign = 'center';
+    ctx.fillText(k === 'pen' && on ? '꾹!' : { left: '왼쪽', right: '오른쪽', jump: '점프', pen: '펜' }[k], x + w / 2, y + 40);
+    x += w + gap;
+  }
+}
+function drawIntro() {
+  const z = tut.cur;
+  ctx.fillStyle = 'rgba(27,27,47,0.42)'; ctx.fillRect(0, 0, VW, VH);
+  const w = 600, h = 250, x = (VW - w) / 2, y = (VH - h) / 2 - 10;
+  ctx.fillStyle = 'rgba(27,27,47,0.2)'; ctx.fillRect(x + 6, y + 8, w, h);
+  ctx.fillStyle = COL.note; ctx.strokeStyle = COL.ink; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, 12); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = COL.red; ctx.font = `800 14px ${UI}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('새로운 구간', VW / 2, y + 30);
+  ctx.fillStyle = COL.ink; ctx.font = `800 30px ${UI}`; ctx.fillText(z.title, VW / 2, y + 66);
+  ctx.font = `600 17px ${UI}`;
+  z.body.forEach((l, i) => ctx.fillText(l, VW / 2, y + 112 + i * 28));
+  const k = Math.min(1, tut.t / INTRO_TIME);
+  ctx.fillStyle = 'rgba(27,27,47,0.15)'; ctx.fillRect(x + 40, y + h - 40, w - 80, 8);
+  ctx.fillStyle = COL.blue; ctx.fillRect(x + 40, y + h - 40, (w - 80) * k, 8);
+  ctx.fillStyle = 'rgba(27,27,47,0.7)'; ctx.font = `600 14px ${UI}`;
+  ctx.fillText(`곧 시범을 보여줄게요  ·  ${isTouch ? '화면을 누르면' : 'Enter를 누르면'} 바로 보기`, VW / 2, y + h - 16);
+}
+function drawDemoOverlay() {
+  ctx.strokeStyle = 'rgba(217,74,43,0.85)'; ctx.lineWidth = 8; ctx.strokeRect(4, 4, VW - 8, VH - 8);
+  const cap = demoCaption();
+  ctx.font = `800 24px ${UI}`;
+  const w = ctx.measureText(cap).width + 130, x = (VW - w) / 2, y = 88;
+  ctx.fillStyle = '#fff'; ctx.strokeStyle = COL.ink; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.roundRect(x, y, w, 50, 12); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = COL.red; ctx.beginPath(); ctx.roundRect(x + 12, y + 12, 62, 26, 13); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.font = `800 14px ${UI}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('시범', x + 43, y + 26);
+  ctx.fillStyle = COL.ink; ctx.font = `800 24px ${UI}`; ctx.textAlign = 'left';
+  ctx.fillText(cap, x + 92, y + 26);
+  drawInputs(VH - 74);
+  ctx.textAlign = 'right'; ctx.font = `600 13px ${UI}`; ctx.fillStyle = 'rgba(27,27,47,0.7)';
+  ctx.fillText(isTouch ? '화면을 누르면 건너뛰기' : 'Enter: 건너뛰기', VW - 20, VH - 20);
+}
+function drawBanner() {
+  bannerBox = null;
+  if (!tut || !tut.active || state !== 'play') return;
+  const a = tut.active, more = isTouch ? '눌러서 시범 다시 보기' : 'H: 시범 다시 보기';
+  ctx.textBaseline = 'middle';
+  ctx.font = `800 16px ${UI}`; const w1 = ctx.measureText(a.hint).width;
+  ctx.font = `600 13px ${UI}`; const w2 = ctx.measureText(more).width;
+  const w = w1 + w2 + 130, h = 40, x = (VW - w) / 2, y = 84;
+  ctx.fillStyle = COL.note; ctx.strokeStyle = COL.ink; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, 10); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = COL.blue; ctx.beginPath(); ctx.roundRect(x + 8, y + 8, 76, 24, 12); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.font = `800 13px ${UI}`; ctx.textAlign = 'center'; ctx.fillText('따라 해보기', x + 46, y + 20);
+  ctx.fillStyle = COL.ink; ctx.font = `800 16px ${UI}`; ctx.textAlign = 'left'; ctx.fillText(a.hint, x + 96, y + 21);
+  ctx.fillStyle = 'rgba(27,27,47,0.6)'; ctx.font = `600 13px ${UI}`; ctx.textAlign = 'right'; ctx.fillText(more, x + w - 14, y + 21);
+  bannerBox = { x, y, w, h };
+}
 function render() {
   ctx.setTransform(RS, 0, 0, RS, 0, 0);
   ctx.fillStyle = COL.paper; ctx.fillRect(0, 0, VW, VH);
@@ -933,6 +1180,9 @@ function render() {
   drawParts();
   ctx.restore();
   drawHUD();
+  drawBanner();
+  if (state === 'intro') drawIntro();
+  if (state === 'demo') drawDemoOverlay();
   if (state === 'dead') {
     ctx.fillStyle = `rgba(27,27,47,${Math.min(0.5, stateT)})`; ctx.fillRect(0, 0, VW, VH);
     ctx.font = `800 34px ${UI}`; ctx.textAlign = 'center'; ctx.fillStyle = COL.paper; ctx.fillText(deadMsg, VW / 2, VH / 2);
@@ -960,5 +1210,6 @@ requestAnimationFrame(frame);
 
 // 디버그/테스트용 훅
 window.TDOT = { get state() { return state; }, get p() { return p; }, get ink() { return ink; }, get lines() { return lines; }, get stats() { return stats; }, get hp() { return hp; }, get enemies() { return enemies; }, get stroke() { return stroke; }, get device() { return device; }, get sel() { return sel; },
-  keys, pressed, set manual(v) { manual = v; }, step(n = 1) { for (let i = 0; i < n; i++) update(DT); render(); }, cand: () => candidatePoly() };
+  keys: realKeys, pressed: realPressed, set manual(v) { manual = v; }, set tutorials(v) { tutorialsOn = v; },
+  get tut() { return tut; }, zones: ZONES, get demoCaption() { return demo ? demoCaption() : null; }, step(n = 1) { for (let i = 0; i < n; i++) update(DT); render(); }, cand: () => candidatePoly() };
 })();
