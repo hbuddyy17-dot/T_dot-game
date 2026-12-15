@@ -761,7 +761,7 @@ function updatePlayer(dt) {
   p.sy += (1 - p.sy) * Math.min(1, dt * 12);
 
   if (p.inv > 0) p.inv -= dt;
-  if (p.onGround && p.gType === 'tile' && !stroke) ink = Math.min(ST.inkMax, ink + INK_REGEN * ST.regen * dt);
+  if (p.onGround && p.gType === 'tile' && !stroke) ink = Math.min(ST.inkMax, ink + INK_REGEN * ST.regen * (lvNow().regen || 1) * dt);
 
   // 가시
   const tx0 = Math.floor((p.x - PW / 2) / T), tx1 = Math.floor((p.x + PW / 2) / T);
@@ -774,7 +774,10 @@ function updatePlayer(dt) {
 }
 
 // 잉크 쓰는 양: 업그레이드(알뜰 펜) × 스테이지 (튜토리얼은 연습이라 넉넉하게)
-const inkMulNow = () => ST.inkMul * (mode !== 'battle' && LEVELS[curStage] && LEVELS[curStage].ink || 1);
+// 스테이지마다 잉크 규칙이 다르다 (배틀은 모두 기본): ink 쓰는 양 배수, drain 누르고 있는 동안 초당 닳는 양, life 선 시간, regen 차는 속도 배수
+const lvNow = () => (mode !== 'battle' && LEVELS[curStage]) || {};
+const inkMulNow = () => ST.inkMul * (lvNow().ink || 1);
+const lineLifeNow = () => (lvNow().life || LINE_LIFE) + ((ST.life || LINE_LIFE) - LINE_LIFE);
 // 한 번 맞을 때 깎이는 하트 (뒤 스테이지일수록 많이)
 const dmgNow = () => (mode === 'battle' ? 0 : (LEVELS[curStage] && LEVELS[curStage].dmg) || 1);
 function hurt(fromX, spike = false) {
@@ -867,6 +870,11 @@ function updatePen() {
     releaseStroke(); return;
   }
   if (stroke.pending && stroke.age >= TAP) { stroke.pending = false; SFX.pen(); }
+  if (!stroke.pending && lvNow().drain) {   // 꾹 누르고만 있어도 잉크가 닳는다
+    const dr = lvNow().drain * inkMulNow() * DT;
+    ink -= dr; stroke.spent += dr;
+    if (ink <= 0) { ink = 0; releaseStroke(); return; }
+  }
 
   const P = stroke.pts, last = P[P.length - 1];
   const d = Math.hypot(p.x - last.x, p.y - last.y);
@@ -911,7 +919,7 @@ function releaseStroke() {
   } else if (s.len < 10) { stroke = s; cancelStroke(); SFX.fizzle(); return; }
   else { SFX.solid(); pad = peakCap(P); }
   const own = cur ? cur.n : 0;
-  lines.push({ id: ++lineSeq, pts: P, pad, life: ST.life || LINE_LIFE, owner: own, col: cur ? cur.col : COL.blue, soft: cur ? cur.soft : COL.blueSoft });
+  lines.push({ id: ++lineSeq, pts: P, pad, life: lineLifeNow(), l0: lineLifeNow(), owner: own, col: cur ? cur.col : COL.blue, soft: cur ? cur.soft : COL.blueSoft });
   const mine = lines.filter((l) => l.owner === own);   // 한 사람당 최대 MAX_LINES개
   if (mine.length > MAX_LINES) { dissolve(mine[0]); lines.splice(lines.indexOf(mine[0]), 1); }
 }
@@ -1854,7 +1862,7 @@ function startStage(i) {
   if (mode === 'battle') mode = 'coop';
   battle = null;
   newGame(i); state = 'play'; stateT = 0;
-  if (i > 0) say(`${LEVELS[i].name} · ${LEVELS[i].sub}`, 1.8);
+  if (i > 0) say(`${LEVELS[i].name} · ${LEVELS[i].sub}` + (LEVELS[i].life ? ` · 잉크 빠듯, 선은 ${LEVELS[i].life}초!` : ''), LEVELS[i].life ? 2.6 : 1.8);
 }
 function openStages(selI) {
   if (mode === 'battle') mode = 'coop';
@@ -2813,7 +2821,7 @@ function drawDots() {
 function drawLines() {
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   for (const ln of lines) {
-    const a = ln.life < 2 ? (Math.floor(ln.life * 8) % 2 ? 0.35 : 0.9) : 1;
+    const a = ln.life < Math.min(2, (ln.l0 || 6) * 0.4) ? (Math.floor(ln.life * 8) % 2 ? 0.35 : 0.9) : 1;
     ctx.globalAlpha = a;
     path(ln.pts, 2, 5); ctx.strokeStyle = 'rgba(27,27,47,0.18)'; ctx.lineWidth = 6; ctx.stroke();
     if (ln.pad) { path(ln.pad, 2, 5); ctx.stroke(); }

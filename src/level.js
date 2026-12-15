@@ -307,11 +307,12 @@ function levelNest() {
 }
 
 // 난이도는 아주 쉬움 → 어려움으로 천천히 올라간다.
+// ink: 잉크 쓰는 양 배수, drain: 펜을 누르고 있는 동안 초당 닳는 잉크, regen: 땅에서 잉크 차는 속도 배수, life: 선이 남는 초
 // speed: 몬스터 빠르기, drops: 가두면 떨어지는 알갱이 수, skin: 몬스터 모습 (스테이지마다 바뀐다)
 // dmg: 한 번 맞을 때 깎이는 하트 (1 → 1.5 → 2)
 const LEVELS = [
   { name: '튜토리얼', sub: '연습장', build: levelTutorial, speed: 1, drops: 3, skin: 0, dmg: 1, ink: 0.8 },   // ink: 연습장은 잉크를 덜 쓴다
-  { name: '스테이지 1', sub: '풀밭 산책', build: levelMeadow, speed: 0.6, drops: 3, skin: 0, dmg: 1 },
+  { name: '스테이지 1', sub: '풀밭 산책', build: levelMeadow, speed: 0.6, drops: 3, skin: 0, dmg: 1, ink: 1.3, drain: 20, regen: 0.6, life: 2 },   // 점프만으로 깨는 곳이라 펜은 냉정하게
   { name: '스테이지 2', sub: '언덕길', build: levelHills, speed: 0.8, drops: 3, skin: 1, dmg: 1 },
   { name: '스테이지 3', sub: '탑', build: levelTower, speed: 0.95, drops: 4, skin: 2, dmg: 1.5 },
   { name: '스테이지 4', sub: '가시 계곡', build: levelSpikes, speed: 1.1, drops: 4, skin: 3, dmg: 1.5 },
