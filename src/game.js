@@ -10,7 +10,7 @@ const GRAV = 2000, JUMP_V = 650, RUN = 250, ACC_G = 2400, ACC_A = 1900, FRIC = 2
 const COYOTE = 0.1, JBUF = 0.13, APEX_HANG = 0.55;
 const PW = 20, PH = 22, PR = 11;            // 플레이어 판정 박스 / 반지름
 const MAX_SLOPE = 2.2;                       // 이보다 가파른 선분 위에는 설 수 없음
-const INK_MAX = 100, PEN_BASE = 10, INK_PER_PX = 0.12, INK_REGEN = 28, CAPTURE_INK = 30;
+const INK_MAX = 100, PEN_BASE = 10, INK_PER_PX = 0.1, INK_REGEN = 28, CAPTURE_INK = 30;
 const LINE_LIFE = 9, MAX_LINES = 4;
 const LOOP_MIN_AREA = 600;
 
@@ -361,13 +361,15 @@ function updatePlayer(dt) {
     p.vx = Math.abs(p.vx) <= f ? 0 : p.vx - Math.sign(p.vx) * f;
   }
 
-  if (pressed.jump) p.jbuf = JBUF; else p.jbuf -= dt;
+  // 땅 위에서 펜을 누르면 펜을 내린 채 바로 뛰어오른다 (펜 점프: 버튼 하나로 긋기+점프)
+  const penJump = pressed.pen && p.onGround && !stroke && ink >= PEN_BASE;
+  if (pressed.jump || penJump) p.jbuf = JBUF; else p.jbuf -= dt;
   p.coyote = p.onGround ? COYOTE : p.coyote - dt;
   if (p.jbuf > 0 && p.coyote > 0) {
     p.vy = -JUMP_V; p.onGround = false; p.coyote = 0; p.jbuf = 0;
     p.sx = 0.75; p.sy = 1.3; SFX.jump(); puff(p.x, p.y, 3);
   }
-  if (!keys.jump && p.vy < -JUMP_V * 0.42) p.vy = -JUMP_V * 0.42;
+  if (!keys.jump && !keys.pen && p.vy < -JUMP_V * 0.42) p.vy = -JUMP_V * 0.42;
 
   if (!p.onGround) {
     let g = GRAV;
@@ -832,7 +834,7 @@ function drawHUD() {
   ctx.textAlign = 'right'; ctx.fillText(fmtTime(stats.time), 374, 58);
   if (!isTouch) {
     ctx.textAlign = 'right'; ctx.font = `600 13px ${UI}`; ctx.fillStyle = 'rgba(27,27,47,0.65)';
-    ctx.fillText('←→ 이동 · Space 점프 · X 꾹 누르기 = 펜 · R 다시 · Esc 메뉴', VW - 16, 26);
+    ctx.fillText('←→ 이동 · Space 점프 · X 꾹 = 펜 점프 · R 다시 · Esc 메뉴', VW - 16, 26);
   }
   if (toast) {
     ctx.globalAlpha = clamp(toast.t * 3, 0, 1);
@@ -905,8 +907,8 @@ function drawTitle() {
 
   ctx.textAlign = 'center'; ctx.font = `600 15px ${UI}`; ctx.fillStyle = 'rgba(27,27,47,0.75)';
   ctx.fillText(sel === 'mobile'
-    ? '◀▶ 이동  ·  ▲ 점프  ·  펜 버튼을 꾹 누르면 펜이 내려가요'
-    : '←→ 이동  ·  Space 점프  ·  X를 꾹 누르면 펜이 내려가요', VW / 2, 458);
+    ? '◀▶ 이동  ·  ▲ 점프  ·  펜 버튼 꾹 = 펜을 내린 채 점프'
+    : '←→ 이동  ·  Space 점프  ·  X 꾹 = 펜을 내린 채 점프', VW / 2, 458);
   if (Math.floor(time * 2) % 2 === 0) {
     ctx.font = `800 20px ${UI}`; ctx.fillStyle = COL.red;
     ctx.fillText(detected === 'mobile' ? '원하는 카드를 눌러 시작' : '←→로 고르고 Enter  ·  카드를 클릭해도 시작돼요', VW / 2, 496);
