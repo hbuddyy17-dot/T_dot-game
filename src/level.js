@@ -11,7 +11,7 @@ function makeBuilder(W, H) {
   const set = (x, y, v) => { if (x >= 0 && x < W && y >= 0 && y < H) g[y][x] = v; };
   const B = {
     W, H, g,
-    enemies: [], dots: [], signs: [], checkpoints: [], gates: [],
+    enemies: [], dots: [], signs: [], checkpoints: [], gates: [], spawns: [],
     px: (tx) => tx * T + T / 2,          // 타일 가운데 x
     py: (row) => row * T,                // 그 행의 윗면 = 서 있는 발 위치
     solid(x0, x1, top) { for (let x = x0; x <= x1; x++) for (let y = top; y < H; y++) set(x, y, 1); },
@@ -26,9 +26,10 @@ function makeBuilder(W, H) {
     dotRow(x0, x1, ty, step = 1) { for (let x = x0; x <= x1; x += step) B.dot(x, ty); },
     sign(tx, row, text, lift = 70) { B.signs.push({ x: B.px(tx), y: B.py(row), lift, lines: text.split('\n') }); },
     check(tx, row) { B.checkpoints.push({ x: B.px(tx), y: B.py(row) }); },
+    spawn(tx, row) { B.spawns.push({ x: B.px(tx), y: B.py(row) }); },
     done(start, goal) {
-      return { W, H, grid: g, start: { x: B.px(start[0]), y: B.py(start[1]) }, goal: { x: B.px(goal[0]), y: B.py(goal[1]) },
-               enemies: B.enemies, dots: B.dots, signs: B.signs, checkpoints: B.checkpoints, gates: B.gates };
+      return { W, H, grid: g, start: { x: B.px(start[0]), y: B.py(start[1]) }, goal: goal ? { x: B.px(goal[0]), y: B.py(goal[1]) } : null,
+               enemies: B.enemies, dots: B.dots, signs: B.signs, checkpoints: B.checkpoints, gates: B.gates, spawns: B.spawns.length ? B.spawns : null };
     },
   };
   return B;
@@ -253,3 +254,35 @@ const LEVELS = [
   { name: '스테이지 4', sub: '적의 둥지', build: levelNest },
 ];
 function buildLevel(i = 0) { return LEVELS[i].build(); }
+
+// ---------- 같이 하기: 올가미 배틀 경기장 (한 화면 크기 30×17) ----------
+function arenaPlayground() {
+  const B = makeBuilder(30, 17);
+  B.solid(0, 0, 0); B.solid(29, 29, 0); B.block(0, 29, 0, 0);   // 벽과 천장
+  B.solid(1, 11, 15); B.solid(18, 28, 15);
+  B.solid(12, 17, 16); B.spikes(12, 17, 15);          // 가운데 가시 웅덩이
+  B.block(4, 8, 11, 11); B.block(21, 25, 11, 11);
+  B.block(12, 17, 8, 8);                              // 가시 위 높은 다리
+  B.block(1, 3, 5, 5); B.block(26, 28, 5, 5);
+  B.dotRow(5, 7, 9, 2); B.dotRow(22, 24, 9, 2); B.dotRow(13, 16, 6, 3);
+  B.dot(2, 3); B.dot(27, 3); B.dot(9, 13); B.dot(20, 13);
+  B.spawn(3, 15); B.spawn(26, 15); B.spawn(6, 11); B.spawn(23, 11);
+  return B.done([3, 15], null);
+}
+function arenaClouds() {
+  const B = makeBuilder(30, 17);
+  B.solid(0, 0, 0); B.solid(29, 29, 0); B.block(0, 29, 0, 0);   // 벽과 천장
+  // 바닥이 없다: 떨어지면 1점 깎여요
+  B.block(2, 8, 14, 14); B.block(21, 27, 14, 14);
+  B.block(11, 18, 11, 11);
+  B.block(3, 7, 7, 7); B.block(22, 26, 7, 7);
+  B.block(13, 16, 4, 4);
+  B.dotRow(3, 7, 12, 2); B.dotRow(22, 26, 12, 2); B.dotRow(12, 17, 9, 5);
+  B.dot(14, 2); B.dot(15, 2); B.dot(10, 6); B.dot(19, 6);
+  B.spawn(4, 14); B.spawn(25, 14); B.spawn(5, 7); B.spawn(24, 7);
+  return B.done([4, 14], null);
+}
+const ARENAS = [
+  { name: '놀이터', sub: '가운데 가시 웅덩이 조심', build: arenaPlayground },
+  { name: '구름 다리', sub: '바닥이 없어요! 떨어지면 1점 깎여요', build: arenaClouds },
+];
