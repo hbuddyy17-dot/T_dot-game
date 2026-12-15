@@ -1,6 +1,7 @@
 // T_dot 스테이지 데이터
 // 타일 좌표로 지형/오브젝트를 배치하고, 픽셀 좌표로 변환해 반환한다.
-// grid 값: 0 = 빈칸, 1 = 지형, 2 = 바닥 가시(위를 향함), 3 = 천장 가시(아래를 향함), 4 = 잉크 자물쇠 문
+// grid 값: 0 = 빈칸, 1 = 지형, 2 = 바닥 가시(위를 향함), 3 = 천장 가시(아래를 향함), 4 = 잉크 자물쇠 문, 5 = 무너지는 발판
+// saws: 정해진 길을 오가는 톱니 (닿으면 아파요)
 const TILE = 32;
 
 // 스테이지 하나를 만드는 도구 모음
@@ -11,7 +12,7 @@ function makeBuilder(W, H) {
   const set = (x, y, v) => { if (x >= 0 && x < W && y >= 0 && y < H) g[y][x] = v; };
   const B = {
     W, H, g,
-    enemies: [], dots: [], signs: [], checkpoints: [], gates: [], spawns: [],
+    enemies: [], dots: [], signs: [], checkpoints: [], gates: [], spawns: [], saws: [],
     px: (tx) => tx * T + T / 2,          // 타일 가운데 x
     py: (row) => row * T,                // 그 행의 윗면 = 서 있는 발 위치
     solid(x0, x1, top) { for (let x = x0; x <= x1; x++) for (let y = top; y < H; y++) set(x, y, 1); },
@@ -19,6 +20,9 @@ function makeBuilder(W, H) {
     clear(x0, x1, y0, y1) { for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) set(x, y, 0); },
     spikes(x0, x1, row) { for (let x = x0; x <= x1; x++) set(x, row, 2); },
     ceilSpikes(x0, x1, row) { for (let x = x0; x <= x1; x++) set(x, row, 3); },
+    crumble(x0, x1, row) { for (let x = x0; x <= x1; x++) set(x, row, 5); },
+    // 톱니: (tx, ty) ↔ (tx2, ty2) 타일 가운데를 period초마다 오간다. ty는 소수도 된다
+    saw(tx, ty, tx2, ty2, period = 4, r = 14, phase = 0) { B.saws.push({ x0: B.px(tx), y0: ty * T, x1: B.px(tx2), y1: ty2 * T, period, r, phase }); },
     gate(x, y0, y1, need) { for (let y = y0; y <= y1; y++) set(x, y, 4); B.gates.push({ x, y0, y1, need, open: false }); },
     walker(tx, row, dir = -1) { B.enemies.push({ type: 'walker', x: B.px(tx), y: B.py(row), w: 26, h: 22, vx: 55 * dir }); },
     flyer(tx, rows, range = 70) { B.enemies.push({ type: 'flyer', x: B.px(tx), y: rows * T, x0: B.px(tx), y0: rows * T, w: 26, h: 20, range }); },
@@ -29,7 +33,7 @@ function makeBuilder(W, H) {
     spawn(tx, row) { B.spawns.push({ x: B.px(tx), y: B.py(row) }); },
     done(start, goal) {
       return { W, H, grid: g, start: { x: B.px(start[0]), y: B.py(start[1]) }, goal: goal ? { x: B.px(goal[0]), y: B.py(goal[1]) } : null,
-               enemies: B.enemies, dots: B.dots, signs: B.signs, checkpoints: B.checkpoints, gates: B.gates, spawns: B.spawns.length ? B.spawns : null };
+               enemies: B.enemies, dots: B.dots, signs: B.signs, checkpoints: B.checkpoints, gates: B.gates, spawns: B.spawns.length ? B.spawns : null, saws: B.saws };
     },
   };
   return B;
@@ -154,8 +158,10 @@ function levelHills() {
   B.check(79, 16);
   B.solid(81, 95, 16);
   B.dotRow(84, 92, 14, 2);
-  // 섬 건너기
+  // 섬 건너기: 금 간 발판은 밟으면 무너져요 (처음 나오는 장애물)
   B.solid(102, 104, 14);
+  B.crumble(107, 108, 12);             // 금 간 징검돌 (처음 나오는 장애물: 밟으면 곧 무너져요)
+  B.sign(93, 16, '금 간 나무 발판은 밟으면 곧 무너져요!\n멈추지 말고 바로 뛰어요.', 90);
   B.dot(99, 11); B.dot(103, 11); B.dot(107, 9);
   B.flyer(107, 10.5, 40);
   B.solid(111, 125, 12);
@@ -210,6 +216,10 @@ function levelTower() {
   // H층: 천장 가시 (여기서 공중에 서면 머리를 찔려요)
   B.ceilSpikes(12, 24, 7);
   B.dotRow(6, 30, 10, 6);
+  // 더 어렵게: 층을 오가는 톱니, 적 하나 더
+  B.saw(10, 47.3, 28, 47.3, 4.2, 13);
+  B.saw(8, 23.3, 30, 23.3, 3.6, 13, 1.2);
+  B.walker(24, 42, 1);
   return B.done([34, 60], [36, 6]);
 }
 
@@ -245,12 +255,17 @@ function levelSpikes() {
   // 가시 위 기둥 건너기
   B.solid(111, 124, 18); B.spikes(111, 124, 17);
   B.solid(114, 115, 12); B.solid(118, 119, 11); B.solid(122, 123, 10);
+  B.crumble(118, 119, 11); B.crumble(122, 123, 10);   // 기둥 꼭대기가 무너져요
   B.dot(116, 9); B.dot(120, 8);
   B.solid(125, 166, 9);
   B.check(128, 9);
   // 마지막 가시 터널
   B.block(147, 160, 0, 3); B.ceilSpikes(147, 160, 4);
   B.spikes(149, 151, 8); B.spikes(155, 158, 8);
+  // 더 어렵게: 톱니와 나는 적
+  B.saw(100.5, 9.3, 100.5, 13.4, 2.6, 13);
+  B.saw(134, 8.4, 143, 8.4, 3.2, 13);
+  B.flyer(58, 14.4, 40); B.flyer(120, 7.5, 40);
   return B.done([5, 17], [163, 9]);
 }
 
@@ -264,10 +279,11 @@ function levelNest() {
   B.flyer(16, 13.6, 60);
   B.sign(27, 17, '잉크 자물쇠: 적을 3마리 가둬야 열려요.', 90);
   B.gate(31, 0, 16, 3); B.solid(31, 31, 17);
-  B.solid(32, 50, 17);
+  B.solid(32, 49, 17);
   B.dotRow(34, 48, 15, 3);
-  // 구덩이 51..58
-  B.solid(59, 75, 14);
+  // 넓은 구덩이 50..61 (가운데 무너지는 징검다리)
+  B.crumble(55, 56, 15);
+  B.solid(62, 75, 14);
   B.check(63, 14);
   B.walker(66, 14); B.walker(73, 14);
   B.flyer(70, 12, 50);
@@ -283,18 +299,23 @@ function levelNest() {
   B.check(127, 15);
   B.walker(135, 15); B.walker(142, 15); B.walker(148, 15);
   B.flyer(140, 11.6, 60);
+  // 더 어렵게: 둥지의 톱니, 적 더
+  B.saw(82, 8.35, 99, 8.35, 5, 14);
+  B.saw(130, 14.35, 146, 14.35, 3.4, 13, 1.7);
+  B.walker(40, 17); B.walker(108, 9, 1); B.flyer(58, 12.5, 50);
   return B.done([4, 17], [152, 15]);
 }
 
 // 난이도는 아주 쉬움 → 어려움으로 천천히 올라간다.
 // speed: 몬스터 빠르기, drops: 가두면 떨어지는 알갱이 수, skin: 몬스터 모습 (스테이지마다 바뀐다)
+// dmg: 한 번 맞을 때 깎이는 하트 (1 → 1.5 → 2)
 const LEVELS = [
-  { name: '튜토리얼', sub: '연습장', build: levelTutorial, speed: 1, drops: 3, skin: 0 },
-  { name: '스테이지 1', sub: '풀밭 산책', build: levelMeadow, speed: 0.6, drops: 3, skin: 0 },
-  { name: '스테이지 2', sub: '언덕길', build: levelHills, speed: 0.8, drops: 3, skin: 1 },
-  { name: '스테이지 3', sub: '탑', build: levelTower, speed: 0.9, drops: 4, skin: 2 },
-  { name: '스테이지 4', sub: '가시 계곡', build: levelSpikes, speed: 1, drops: 4, skin: 3 },
-  { name: '스테이지 5', sub: '적의 둥지', build: levelNest, speed: 1.15, drops: 5, skin: 4 },
+  { name: '튜토리얼', sub: '연습장', build: levelTutorial, speed: 1, drops: 3, skin: 0, dmg: 1, ink: 0.8 },   // ink: 연습장은 잉크를 덜 쓴다
+  { name: '스테이지 1', sub: '풀밭 산책', build: levelMeadow, speed: 0.6, drops: 3, skin: 0, dmg: 1 },
+  { name: '스테이지 2', sub: '언덕길', build: levelHills, speed: 0.8, drops: 3, skin: 1, dmg: 1 },
+  { name: '스테이지 3', sub: '탑', build: levelTower, speed: 0.95, drops: 4, skin: 2, dmg: 1.5 },
+  { name: '스테이지 4', sub: '가시 계곡', build: levelSpikes, speed: 1.1, drops: 4, skin: 3, dmg: 1.5 },
+  { name: '스테이지 5', sub: '적의 둥지', build: levelNest, speed: 1.25, drops: 5, skin: 4, dmg: 2 },
 ];
 function buildLevel(i = 0) { return LEVELS[i].build(); }
 
