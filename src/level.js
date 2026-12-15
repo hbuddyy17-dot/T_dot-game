@@ -90,7 +90,47 @@ function levelTutorial() {
   return B.done([4, 16], [145, 9]);
 }
 
-// ---------- 1. 언덕길: 오르락내리락 가로 코스 ----------
+// ---------- 1. 풀밭 산책: 아주 쉬운 첫 스테이지 (점프만으로도 갈 수 있다) ----------
+function levelMeadow() {
+  const B = makeBuilder(130, 20);
+  B.solid(0, 1, 0); B.solid(128, 129, 0);
+
+  B.solid(2, 22, 16);
+  B.sign(7, 16, '알갱이(●)를 모으면 업그레이드할 수 있어요!\n땅에 있는 건 걸어가기만 해도 먹어요.', 80);
+  B.dotRow(10, 20, 15, 2);
+  B.solid(23, 40, 14);                 // 두 칸 계단: 그냥 점프
+  B.dotRow(25, 31, 13, 2);
+  B.walker(35, 14);
+  // 좁은 틈 41..43 (점프로 충분)
+  B.dot(42, 11);
+  B.solid(44, 58, 14);
+  B.check(46, 14);
+  B.sign(52, 14, '몬스터를 선으로 감싸 가두면\n뿅! 하고 알갱이를 떨어뜨려요.', 80);
+  B.dotRow(48, 50, 13);
+  // 한 단 내려가서 작은 가시 (점프로 넘기)
+  B.solid(59, 70, 16);
+  B.spikes(63, 64, 15);
+  B.dot(63, 12); B.dot(64, 12);
+  B.walker(68, 16);
+  B.solid(71, 88, 13);                 // 세 칸 계단
+  B.check(76, 13);
+  B.block(79, 83, 9, 9);               // 덤: 펜으로 발판을 만들면 올라가는 곳
+  B.dotRow(79, 83, 8);
+  B.sign(73, 13, '저 위에 알갱이가 잔뜩!\n펜으로 발판을 만들어 올라가 볼까요?', 70);
+  B.flyer(86, 9.4, 40);
+  B.solid(89, 104, 15);
+  B.dotRow(91, 95, 14, 2);
+  B.walker(100, 15);
+  // 넓은 틈 105..108 (점프로 닿아요. 겁나면 선을 그어도 돼요)
+  B.dot(106, 12); B.dot(107, 12);
+  B.solid(109, 127, 15);
+  B.check(111, 15);
+  B.dotRow(113, 117, 14, 2);
+  B.walker(120, 15);
+  return B.done([4, 16], [124, 15]);
+}
+
+// ---------- 2. 언덕길: 오르락내리락 가로 코스 ----------
 function levelHills() {
   const B = makeBuilder(150, 22);
   B.solid(0, 1, 0); B.solid(148, 149, 0);
@@ -102,14 +142,14 @@ function levelHills() {
   B.solid(31, 45, 11);                 // 4칸 벽: 발판 한 번
   B.check(34, 11);
   B.dotRow(37, 43, 9, 2);
-  // 구덩이 46..53
-  B.flyer(50, 7.5, 50);
-  B.dot(48, 8); B.dot(51, 8);
-  B.solid(54, 66, 11);
+  // 구덩이 46..51
+  B.flyer(49, 7.5, 40);
+  B.dot(48, 8); B.dot(50, 8);
+  B.solid(52, 66, 11);
   B.walker(58, 11); B.walker(65, 11);
   // 낮은 가시밭으로 뛰어내리기
   B.solid(67, 80, 16);
-  B.spikes(69, 77, 15);
+  B.spikes(70, 75, 15);
   B.dot(70, 10); B.dot(73, 11); B.dot(76, 12);
   B.check(79, 16);
   B.solid(81, 95, 16);
@@ -121,13 +161,13 @@ function levelHills() {
   B.solid(111, 125, 12);
   B.check(113, 12);
   B.walker(121, 12);
-  // 마지막 높은 벽(8칸)
-  B.solid(126, 147, 4);
-  B.dotRow(130, 140, 2, 2);
-  return B.done([5, 18], [143, 4]);
+  // 마지막 벽(5칸)
+  B.solid(126, 147, 7);
+  B.dotRow(130, 140, 6, 2);
+  return B.done([5, 18], [143, 7]);
 }
 
-// ---------- 2. 탑: 위로 올라가는 세로 코스 ----------
+// ---------- 3. 탑: 위로 올라가는 세로 코스 ----------
 function levelTower() {
   const B = makeBuilder(44, 64);
   B.solid(0, 1, 0); B.solid(42, 43, 0);
@@ -173,7 +213,7 @@ function levelTower() {
   return B.done([34, 60], [36, 6]);
 }
 
-// ---------- 3. 가시 계곡: 바닥이 온통 가시 ----------
+// ---------- 4. 가시 계곡: 바닥이 온통 가시 ----------
 function levelSpikes() {
   const B = makeBuilder(170, 22);
   B.solid(0, 1, 0); B.solid(168, 169, 0);
@@ -214,7 +254,7 @@ function levelSpikes() {
   return B.done([5, 17], [163, 9]);
 }
 
-// ---------- 4. 적의 둥지: 가둬야 열리는 문 ----------
+// ---------- 5. 적의 둥지: 가둬야 열리는 문 ----------
 function levelNest() {
   const B = makeBuilder(160, 22);
   B.solid(0, 1, 0); B.solid(158, 159, 0);
@@ -246,12 +286,15 @@ function levelNest() {
   return B.done([4, 17], [152, 15]);
 }
 
+// 난이도는 아주 쉬움 → 어려움으로 천천히 올라간다.
+// speed: 몬스터 빠르기, drops: 가두면 떨어지는 알갱이 수, skin: 몬스터 모습 (스테이지마다 바뀐다)
 const LEVELS = [
-  { name: '튜토리얼', sub: '연습장', build: levelTutorial },
-  { name: '스테이지 1', sub: '언덕길', build: levelHills },
-  { name: '스테이지 2', sub: '탑', build: levelTower },
-  { name: '스테이지 3', sub: '가시 계곡', build: levelSpikes },
-  { name: '스테이지 4', sub: '적의 둥지', build: levelNest },
+  { name: '튜토리얼', sub: '연습장', build: levelTutorial, speed: 1, drops: 3, skin: 0 },
+  { name: '스테이지 1', sub: '풀밭 산책', build: levelMeadow, speed: 0.6, drops: 3, skin: 0 },
+  { name: '스테이지 2', sub: '언덕길', build: levelHills, speed: 0.8, drops: 3, skin: 1 },
+  { name: '스테이지 3', sub: '탑', build: levelTower, speed: 0.9, drops: 4, skin: 2 },
+  { name: '스테이지 4', sub: '가시 계곡', build: levelSpikes, speed: 1, drops: 4, skin: 3 },
+  { name: '스테이지 5', sub: '적의 둥지', build: levelNest, speed: 1.15, drops: 5, skin: 4 },
 ];
 function buildLevel(i = 0) { return LEVELS[i].build(); }
 

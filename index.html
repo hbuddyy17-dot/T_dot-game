@@ -28,22 +28,35 @@ canvas{display:block;background:#f4efe4;box-shadow:0 10px 40px rgba(0,0,0,.45);o
 .tb.act svg{width:54%;height:54%;margin-top:2px}
 .tb.act small{font:800 11px/1.2 system-ui,sans-serif;color:#1b1b2f;margin-top:1px;text-align:center}
 
-/* 혼자 할 때: 이동 버튼 두 개 사이를 넓게 */
-#touch .tb[data-k=left]{left:20px}
-#touch .tb[data-k=right]{left:138px}
+/* 십자 패드: ◀ ▶ ▼ (위쪽은 쓰지 않아 짧고 흐리게). 손가락을 밀어서 방향을 바꿀 수 있다 */
+.dpad{position:absolute;bottom:14px;--a:70px;width:calc(var(--a)*3);height:calc(var(--a)*2.5);pointer-events:auto;touch-action:none;
+  filter:drop-shadow(4px 5px 0 rgba(27,27,47,.28))}
+.dpad .arm,.dpad .hub{position:absolute;box-sizing:border-box;background:rgba(255,253,247,.94);border:3.5px solid #1b1b2f;
+  display:flex;align-items:center;justify-content:center;transition:background .05s}
+.dpad .arm svg{width:56%;height:56%;overflow:visible;transition:transform .05s}
+.dpad .arm.on{background:#dfe8fb}
+.dpad .arm.l{left:0;top:calc(var(--a)*.5);width:calc(var(--a) + 3px);height:var(--a);border-right:none;border-radius:16px 6px 6px 16px}
+.dpad .arm.r{left:calc(var(--a)*2 - 3px);top:calc(var(--a)*.5);width:calc(var(--a) + 3px);height:var(--a);border-left:none;border-radius:6px 16px 16px 6px}
+.dpad .arm.d{left:var(--a);top:calc(var(--a)*1.5 - 3px);width:var(--a);height:calc(var(--a) + 3px);border-top:none;border-radius:6px 6px 16px 16px}
+.dpad .arm.u{left:var(--a);top:0;width:var(--a);height:calc(var(--a)*.5 + 3px);border-bottom:none;border-radius:14px 14px 4px 4px;background:rgba(231,225,211,.9)}
+.dpad .arm.l.on svg{transform:translateX(-3px)}.dpad .arm.r.on svg{transform:translateX(3px)}.dpad .arm.d.on svg{transform:translateY(3px)}
+.dpad .hub{left:var(--a);top:calc(var(--a)*.5);width:var(--a);height:var(--a);border:none;border-radius:0}
+.dpad .hub::after{content:'';width:22%;height:22%;border-radius:50%;background:#1b1b2f;opacity:.85}
+.dpad::before{content:'';position:absolute;z-index:2;top:calc(var(--a)*.5 - 8px);left:10px;width:40px;height:14px;background:rgba(224,165,38,.55);transform:rotate(-8deg);border-radius:2px}
+
+/* 혼자 할 때 */
+#touch .dpad{left:16px}
 #touch .tb.act{right:24px}
 
 /* 같이 할 때: 왼쪽 = 1P, 오른쪽 = 2P */
-#touch2 .tb{width:78px;height:78px;bottom:16px}
+#touch2 .dpad{--a:52px;bottom:12px}
+#touch2 .dpad[data-s=t1]{left:10px}
+#touch2 .dpad[data-s=t2]{right:10px}
 #touch2 .tb.act{width:96px;height:96px;bottom:12px}
 #touch2 .tb.act small{font-size:10px}
-#touch2 .tb[data-s=t1][data-k=left]{left:12px}
-#touch2 .tb[data-s=t1][data-k=right]{left:110px}
-#touch2 .tb[data-s=t1].act{left:212px}
-#touch2 .tb[data-s=t2].act{right:212px}
-#touch2 .tb[data-s=t2][data-k=left]{right:110px}
-#touch2 .tb[data-s=t2][data-k=right]{right:12px}
-.who{position:absolute;bottom:108px;font:800 13px system-ui,sans-serif;color:#fff;padding:3px 10px;border-radius:10px;pointer-events:none}
+#touch2 .tb[data-s=t1].act{left:180px}
+#touch2 .tb[data-s=t2].act{right:180px}
+.who{position:absolute;bottom:150px;font:800 13px system-ui,sans-serif;color:#fff;padding:3px 10px;border-radius:10px;pointer-events:none}
 .who.p1{left:14px;background:#2b59c3}.who.p2{right:14px;background:#e0508f}
 
 .menuBtn{position:absolute;top:14px;right:14px;width:50px;height:50px;box-sizing:border-box;border-radius:14px 16px 13px 15px;
@@ -51,8 +64,8 @@ canvas{display:block;background:#f4efe4;box-shadow:0 10px 40px rgba(0,0,0,.45);o
   color:#1b1b2f;font:800 22px system-ui,sans-serif;display:flex;align-items:center;justify-content:center;pointer-events:auto;touch-action:none}
 #touch2 .menuBtn{left:50%;right:auto;top:auto;bottom:18px;margin-left:-25px}
 #touch2.lobby .menuBtn{display:none}
-#touch2.play .tb{opacity:.78}
-#touch.net .tb{opacity:.8}
+#touch2.play .tb,#touch2.play .dpad{opacity:.78}
+#touch.net .tb,#touch.net .dpad{opacity:.8}
 </style>
 </head>
 <body>
@@ -62,28 +75,26 @@ canvas{display:block;background:#f4efe4;box-shadow:0 10px 40px rgba(0,0,0,.45);o
   <defs>
     <symbol id="arL" viewBox="0 0 40 40"><path d="M25 8 L11 20 L25 32 Z" fill="#1b1b2f" stroke="#1b1b2f" stroke-width="7" stroke-linejoin="round"/><circle cx="22" cy="15" r="2.2" fill="#fff" opacity=".8"/></symbol>
     <symbol id="arR" viewBox="0 0 40 40"><path d="M15 8 L29 20 L15 32 Z" fill="#1b1b2f" stroke="#1b1b2f" stroke-width="7" stroke-linejoin="round"/><circle cx="17" cy="15" r="2.2" fill="#fff" opacity=".8"/></symbol>
+    <symbol id="arD" viewBox="0 0 40 40"><path d="M8 15 L20 29 L32 15 Z" fill="#1b1b2f" stroke="#1b1b2f" stroke-width="7" stroke-linejoin="round"/><circle cx="14" cy="17" r="2.2" fill="#fff" opacity=".8"/></symbol>
     <symbol id="face" viewBox="0 0 40 40">
-      <circle cx="20" cy="23" r="14" fill="#1b1b2f"/>
+      <circle cx="20" cy="23" r="14" fill="var(--pc,#2b59c3)" stroke="#1b1b2f" stroke-width="2"/>
       <ellipse cx="15.5" cy="22" rx="3.2" ry="4.2" fill="#fff"/><ellipse cx="24.5" cy="22" rx="3.2" ry="4.2" fill="#fff"/>
       <circle cx="16.3" cy="22.6" r="1.7" fill="#1b1b2f"/><circle cx="25.3" cy="22.6" r="1.7" fill="#1b1b2f"/>
-      <path d="M12 11 L23 8 L14 0 Z" fill="var(--pc,#2b59c3)" stroke="#1b1b2f" stroke-width="2" stroke-linejoin="round"/>
+      <circle cx="13" cy="17" r="2.4" fill="#fff" opacity=".35"/>
     </symbol>
   </defs>
 </svg>
 <div id="touch" class="pad">
-  <div class="tb" data-k="left"><svg><use href="#arL"/></svg></div>
-  <div class="tb" data-k="right"><svg><use href="#arR"/></svg></div>
+  <div class="dpad"><div class="arm u"></div><div class="arm l" data-k="left"><svg><use href="#arL"/></svg></div><div class="arm r" data-k="right"><svg><use href="#arR"/></svg></div><div class="arm d" data-k="down"><svg><use href="#arD"/></svg></div><div class="hub"></div></div>
   <div class="tb act" data-k="act"><svg><use href="#face"/></svg><small>톡 점프<br>꾹 선긋기</small></div>
   <div class="menuBtn" aria-label="메뉴">≡</div>
 </div>
 <div id="touch2" class="pad">
   <div class="who p1">1P</div><div class="who p2">2P</div>
-  <div class="tb" data-s="t1" data-k="left"><svg><use href="#arL"/></svg></div>
-  <div class="tb" data-s="t1" data-k="right"><svg><use href="#arR"/></svg></div>
+  <div class="dpad" data-s="t1"><div class="arm u"></div><div class="arm l" data-k="left"><svg><use href="#arL"/></svg></div><div class="arm r" data-k="right"><svg><use href="#arR"/></svg></div><div class="arm d" data-k="down"><svg><use href="#arD"/></svg></div><div class="hub"></div></div>
   <div class="tb act" data-s="t1" data-k="act" style="--pc:#2b59c3"><svg><use href="#face"/></svg><small>점프 · 선</small></div>
   <div class="tb act" data-s="t2" data-k="act" style="--pc:#e0508f"><svg><use href="#face"/></svg><small>점프 · 선</small></div>
-  <div class="tb" data-s="t2" data-k="left"><svg><use href="#arL"/></svg></div>
-  <div class="tb" data-s="t2" data-k="right"><svg><use href="#arR"/></svg></div>
+  <div class="dpad" data-s="t2"><div class="arm u"></div><div class="arm l" data-k="left"><svg><use href="#arL"/></svg></div><div class="arm r" data-k="right"><svg><use href="#arR"/></svg></div><div class="arm d" data-k="down"><svg><use href="#arD"/></svg></div><div class="hub"></div></div>
   <div class="menuBtn" aria-label="메뉴">≡</div>
 </div>
 <script src="src/level.js"></script>
