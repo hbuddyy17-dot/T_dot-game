@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>T_dot — 선을 긋는 점</title>
+<meta name="claude:search" content="T_dot은 공책 낙서 스타일의 2D 액션 플랫포머 프로토타입입니다. 주인공 점이 펜을 내린 채 움직이면 그 궤적이 굳어 발판이 되고, 적을 선으로 감싸 가두면 포획합니다. 키보드나 터치 버튼으로 달리고 점프하며 모눈종이 위 스테이지를 끝까지 건너는 브라우저 게임입니다.">
+<style>
+html,body{margin:0;height:100%;background:#2a2622;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
+body{display:flex;align-items:center;justify-content:center}
+canvas{display:block;background:#f4efe4;box-shadow:0 10px 40px rgba(0,0,0,.45);outline:none}
+#touch{position:fixed;inset:0;pointer-events:none;display:none}
+#touch.on{display:block}
+.tb{position:absolute;bottom:20px;width:72px;height:72px;border-radius:50%;background:rgba(244,239,228,.25);border:3px solid rgba(27,27,47,.55);color:#1b1b2f;font:800 20px system-ui,sans-serif;display:flex;align-items:center;justify-content:center;pointer-events:auto;touch-action:none}
+.tb.act{background:rgba(43,89,195,.45)}
+.tb[data-k=left]{left:18px}.tb[data-k=right]{left:102px}
+.tb[data-k=pen]{right:102px}.tb[data-k=jump]{right:18px}
+</style>
+</head>
+<body>
+<canvas id="game" tabindex="0" aria-label="T_dot 게임 화면"></canvas>
+<div id="touch">
+  <div class="tb" data-k="left">◀</div>
+  <div class="tb" data-k="right">▶</div>
+  <div class="tb" data-k="pen">펜</div>
+  <div class="tb" data-k="jump">▲</div>
+</div>
+<script src="src/level.js"></script>
+<script src="src/game.js"></script>
+</body>
+</html>
