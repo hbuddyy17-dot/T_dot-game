@@ -498,7 +498,7 @@ function eachPlayer(fn, list = activePlayers()) {
 const unlockedFor = (cl, i) => i === 0 || cl >= i - 1;
 function teamCleared() { return players.length ? Math.max(...players.map((pl) => rec(pl.prof).cleared)) : -1; }
 // 같이 하기에서는 튜토리얼을 건너뛸 수 있으니 스테이지 1은 늘 열려 있다
-const unlocked = (i) => unlockedFor(mode === 'coop' ? Math.max(0, teamCleared()) : teamCleared(), i);
+const unlocked = (i) => unlockedFor(Math.max(0, teamCleared()), i);   // 튜토리얼은 고르기라 스테이지 1은 늘 열려 있다
 let stageSel = 1, firstClear = false, bestNow = false;
 
 function newGame(i = curStage, L = buildLevel(i)) {
@@ -1412,22 +1412,22 @@ function openProfiles(forWhat = 'single') {
 function pickProfile(id) {
   save.last = id; storeLocal();
   mode = 'single'; players = [makePlayer(0, 'all', id)];
-  if (profFor === 'online') {
-    players = [];
-    if (rec(id).cleared < 0) {   // 튜토리얼은 고르기: 하거나 건너뛰거나
-      openDialog({
-        title: '튜토리얼을 할까요?', body: ['아직 튜토리얼을 안 했어요.', '먼저 해 봐도 되고, 건너뛰고 바로 친구랑 놀아도 돼요.'],
-        buttons: [{ label: '건너뛰고 같이 하기', fn: () => { closeDialog(); openOnline(true); } },
-                  { label: '튜토리얼 하기', fn: () => { closeDialog(); profFor = 'single'; players = [Object.assign(makePlayer(0, 'all', id), { name: myName() })]; startStage(0); } }],
-        cancel: closeDialog,
-      });
-      return;
-    }
-    openOnline(true);
+  const online = profFor === 'online';
+  const go = () => { if (online) { players = []; openOnline(true); } else { players = [Object.assign(makePlayer(0, 'all', id), { name: myName() })]; openStages(); } };
+  if (online) players = [];
+  else players[0].name = myName();
+  // 튜토리얼은 혼자 하기든 같이 하기든 고르기: 하거나 건너뛰거나 (건너뛰면 그 펜은 다시 묻지 않고, 스테이지 고르기에서 언제든 할 수 있다)
+  if (rec(id).cleared < 0 && !rec(id).tutSkip) {
+    openDialog({
+      title: '튜토리얼을 할까요?',
+      body: ['아직 튜토리얼을 안 했어요. 선 긋기 · 공중 발판 · 가두기를', online ? '먼저 배워 봐도 되고, 건너뛰고 바로 친구랑 놀아도 돼요.' : '먼저 배워 봐도 되고, 건너뛰고 바로 스테이지로 가도 돼요.'],
+      buttons: [{ label: online ? '건너뛰고 같이 하기' : '건너뛰기', fn: () => { closeDialog(); rec(id).tutSkip = true; if (!dirty) storeLocal(); go(); } },
+                { label: '튜토리얼 하기', fn: () => { closeDialog(); profFor = 'single'; mode = 'single'; players = [Object.assign(makePlayer(0, 'all', id), { name: myName() })]; startStage(0); } }],
+      cancel: closeDialog,
+    });
     return;
   }
-  players[0].name = myName();
-  if (rec(id).cleared < 0) startStage(0); else openStages();
+  go();
 }
 
 // ---------- 이름 정하기 (처음 화면) ----------
@@ -3735,9 +3735,9 @@ function drawStages() {
       const bs = players.map((pl) => rec(pl.prof).best[c.i]).filter(Boolean);
       ctx.fillText(bs.length ? `클리어 · 최고 ${fmtTime(Math.min(...bs))}` : '클리어', cx, c.y + 214);
     } else if (open) {
-      ctx.fillStyle = COL.red; ctx.fillText(c.i === 0 ? '여기서 시작!' : '새로 열림!', cx, c.y + 214);
+      ctx.fillStyle = c.i === 0 ? COL.blue : COL.red; ctx.fillText(c.i === 0 ? '하고 싶을 때 연습' : c.i === 1 ? '여기서 시작!' : '새로 열림!', cx, c.y + 214);
     } else {
-      ctx.fillStyle = 'rgba(27,27,47,0.45)'; ctx.fillText(c.i === 1 ? '튜토리얼 깨면 열림' : '잠김', cx, c.y + 214);
+      ctx.fillStyle = 'rgba(27,27,47,0.45)'; ctx.fillText('잠김', cx, c.y + 214);
     }
     ctx.restore();
   }
